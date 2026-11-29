@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy,json,math,re,time,os
 from . import report_adaptive as a, report_compiled as c, report_scope_fields as fields, report_scope_semantic as semantic, report_scope_sql as sql, report_scope_exact as exact
 
-PROTOCOL='source-structured-scope-filter-v14'
+PROTOCOL='source-structured-scope-filter-v15'
 MARGIN=96
 MAX_BATCHES=48
 MAX_ATOMS=12
@@ -156,6 +156,12 @@ def compile_scope(focus):
         else:phrase=text;at=start
         phrase=re.sub(r'(?:这[一二两三四五六七八九十\d]+篇)?(?:都|全部)?(?:完整)?(?:汇编|收录)$','',phrase)
         phrase=re.sub(r'(?:都可以|都整理进去|汇编在一起)$','',phrase)
+        aspect=re.fullmatch(r'(.{1,24}?)(?:的)?(做法|操作步骤|办理流程|办理步骤|使用方法|使用步骤)',phrase)
+        # An explicit category requests membership of the principal object.
+        # A literal subject can include its components or variants; preserve
+        # that full predicate instead of narrowing it to category membership.
+        if aspect and aspect[1].endswith(('类','类别','类型')) and not re.search(r'同时|并|或|排除|条件|之前|之后|与|和|不|、',aspect[1]):
+            phrase=aspect[1];record['requested_aspect']=aspect[2]
         expr=expression(phrase,at)
         if not positive or m:positive.append(expr);record['role']='include_any'
         else:required.append(expr);record['role']='require_all'
@@ -182,6 +188,37 @@ def enabled(sectioned,groups,units,focus):
 
 def match_budget(plan):return 24+12*len(plan['atoms'])
 
+def conflicting_section_choices(focus,groups,units,facts,selected):
+    """Surface an unverified peer without silently extending the selection."""
+    try:
+        plan=compile_scope(focus)
+    except ValueError:
+        return []
+    if (len(plan['clauses'])!=1 or len(plan['atoms'])!=1 or
+        not plan['clauses'][0].get('requested_aspect') or plan['expression']['op']!='atom'):
+        return []
+    subject=re.sub(r'(?:类别|类型|类)$','',plan['atoms'][0]['text']).strip()
+    if len(subject)<2:
+        return []
+    by_unit={u['unit_id']:u for u in units};by_fact={f['id']:f for f in facts};peers={}
+    for group in groups:
+        title=group['title'];ids=group.get('unit_ids',[])
+        if not group.get('source_sections') or subject not in title or len(title)<=len(subject) or not ids:
+            continue
+        sources={(by_unit[uid]['kind'],by_unit[uid]['source_id']) for uid in ids}
+        if len(sources)==1:
+            peers.setdefault(title,[]).append((group,sources.pop(),by_unit[ids[0]]))
+    issues=[]
+    for title,entries in peers.items():
+        included={source for group,source,_ in entries if group['id'] in selected}
+        for group,source,unit in entries:
+            if group['id'] in selected or not included-{source}:
+                continue
+            refs=list(dict.fromkeys(ref for fid in group['fact_ids'] for ref in by_fact[fid]['refs']))
+            issues.append(dict(kind='scope_peer_review',group_id=group['id'],refs=refs,
+                message=f'《{unit["title"]}》的“{title}”与另一份已选来源的章节同名。本节尚未收录，请核对它是否补充了所需操作。'))
+    return issues
+
 def request(plan,group,groups,units,blocks):
     by_block={b['id']:b for b in blocks};by_group={g['id']:g for g in groups};by_unit={u['unit_id']:u for u in units}
     dependencies=[by_group[x] for x in group.get('required_group_ids',[])]
@@ -204,6 +241,9 @@ def request(plan,group,groups,units,blocks):
         '只输出JSON，各P为Y/N/U，不抄写原文、编号或解释。')),
         dict(role='user',content='逐条条件：\n'+conditions+'\n用户给定的判定说明：\n'+'\n'.join(plan['definitions'])+'\n\n完整资料：\n'+'\n\n'.join(texts))]
     schema=a._obj({p['id']:dict(type='string',enum=['Y','N','U']) for p in plan['atoms']})
+    if len(plan['atoms'])==1 and len(plan['clauses'])==1 and plan['clauses'][0].get('requested_aspect'):
+        subject=plan['atoms'][0]['text'];aspect=plan['clauses'][0]['requested_aspect']
+        messages=[dict(role='system',content='/no_think\n判断一节资料的主要对象；只输出JSON。根据资料判断对象实际是什么。名称相似、调味、举例、配件、辅助对象均不能作主要对象。Y表示确实以指定对象为主体且写出了所求操作，N表示主体不同，U表示资料不足。'),dict(role='user',content=f'指定对象：{subject}\n所求操作：{aspect}\n章节名称：{group["title"]}\n原文：\n'+''.join(p['quote'] for p in previews)+'\n这一节给出了以【'+subject+'】为主体的实际'+aspect+'吗？')]
     return messages,schema,previews
 
 def parse_response(response,plan):
@@ -259,6 +299,8 @@ def check(record,contract,groups,units,blocks,facts,focus,n_ctx):
             original=b.atomic_groups(units,blocks,facts,frames)
             decision=exact.table_projection(focus,units,blocks,facts,original)
             if not decision or decision.pop('groups')!=groups:raise ValueError('表格行选择视图与原文不一致')
+        elif record['decision']['kind']=='named_section':
+            decision=exact.named_sections(focus,groups)
         else:
             source=sql.source_schema(groups,blocks,focus)
             decision=exact.field_plan(focus,*source) if source else None
@@ -280,7 +322,7 @@ def check(record,contract,groups,units,blocks,facts,focus,n_ctx):
             outline=b.validate_outline(outline,selected,groups)
         selection['exact_scope']=decision
         selection['included_parent_group_ids']=list(dict.fromkeys(g.get('scope_parent_group_id',g['id']) for g in groups if g['id'] in chosen))
-        selection['basis']='按明确原文字段与表格行执行范围；保留选中行、表头、条件和精确出处'
+        selection['basis']='按指定的完整章节标题匹配，保留同名章节及出处' if decision['kind']=='named_section' else '按明确原文字段与表格行执行范围；保留选中行、表头、条件和精确出处'
         return outline,selected,selection
     if record.get('route')=='sql':
         source=sql.source_schema(groups,blocks,focus)
@@ -328,7 +370,7 @@ def check(record,contract,groups,units,blocks,facts,focus,n_ctx):
 def execute(engine,focus,groups,units,blocks,contract,trace,stage,exact_plan=None):
     from .report_brief import _seal
     source=sql.source_schema(groups,blocks,focus)
-    decision=exact_plan or (exact.field_plan(focus,*source) if source else None)
+    decision=exact_plan or exact.named_sections(focus,groups) or (exact.field_plan(focus,*source) if source else None)
     if decision:
         decision=copy.deepcopy(decision);decision.pop('groups',None)
         trace.append(dict(phase='scope-exact',decision=decision,seconds=0,generation_started=False,model_input_delivered=False))

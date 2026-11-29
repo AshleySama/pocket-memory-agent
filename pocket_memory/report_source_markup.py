@@ -228,11 +228,31 @@ def _html_token(value):
     return token
 
 
-def render_body(value):
+def _indented_prose(content):
+    """Recognize separated prose paragraphs in an indented plain-text block."""
+    paragraphs = re.split(r'\n[ \t]*\n+', content.rstrip('\n'))
+    if len(paragraphs) < 2:
+        return None
+    lines = [part.strip() for part in paragraphs]
+    for line in lines:
+        if (not line or not line[0].isalpha() or line[-1] not in '。！？.!?' or '[[' in line
+                or not re.search(r'[，、；。！？]|[,;.!?]\s+\S', line[:-1])
+                or re.search(r'[\n\t{}<>=|`\\]| {2,}', line)):
+            return None
+    return lines
+
+
+def render_body(value, *, plain_text=False):
     parser = _parser()
     tokens = parser.parse(_source_lists(value, parser))
     for index, token in enumerate(tokens):
-        if token.type == 'list_item_open' and token.info.isdigit():
+        if plain_text and token.type == 'code_block' and token.level == 0:
+            # Fenced code, explicit HTML and nested list/quote literals keep
+            # their Markdown semantics. Plain prose is rendered as escaped text.
+            paragraphs = _indented_prose(token.content)
+            if paragraphs:
+                tokens[index] = _html_token('\n'.join('<p>'+escape(p)+'</p>' for p in paragraphs)+'\n')
+        elif token.type == 'list_item_open' and token.info.isdigit():
             token.attrSet('value', token.info)
         elif token.type == 'blockquote_open':
             token.attrSet('class', 'source-tip')

@@ -19,7 +19,7 @@ def _prose(value):
 
 def render_compiled(r, appendix=False):
     from .report_workspace import valid_ref
-    from .report_structured_view import body_html, citation_html, evidence_html
+    from .report_structured_view import body_html, chapter_body, citation_html, evidence_html
     esc=lambda s:escape(str(s),quote=True)
     a=r['adaptive'];refs={v['id']:v for v in r['refs']}
     if any(not valid_ref(v,r['units']) for v in refs.values()):
@@ -30,6 +30,8 @@ def render_compiled(r, appendix=False):
         for paragraph in chapter.get('paragraphs',[]):used.update(paragraph['refs'])
         for table in chapter.get('tables',[]):
             for row in table['rows']:used.update(row['refs'])
+    for issue in a.get('issues',[]):
+        if isinstance(issue,dict) and issue.get('kind')=='scope_peer_review':used.update(issue['refs'])
     if not used.issubset(refs):raise ValueError('选编内容引用不存在')
     refs={key:value for key,value in refs.items() if key in used}
     def cites(ids):
@@ -74,13 +76,13 @@ def render_compiled(r, appendix=False):
             if guidance.get('kind')!='editorial':raise ValueError('导读身份无效')
             if re.sub(r'^编写建议[：:]\s*','',guidance['text']).strip()==c.get('purpose','').strip():continue
             text+='<aside class="compiled-guidance"><small>编写建议 · 非原文规定</small><p>'+esc(guidance['text'])+'</p></aside>'
-        from .report_reading_view import selected_span, append_selected_span, chapter_text
+        from .report_reading_view import selected_span, append_selected_span
         layout=a.get('reading_layout') or {}
         units={u['unit_id']:u for u in r['units']}
         pending=[];pending_refs=[];pending_placement=None
         def flush():
             if not pending:return ''
-            result=('<div class="compiled-excerpt">'+body_html(chapter_text(dict(segments=pending),units,layout))
+            result=('<div class="compiled-excerpt">'+chapter_body(dict(segments=pending),units,layout)
                     +'<p class="source-citation">'+cites(pending_refs)+'</p></div>')
             pending.clear();pending_refs.clear()
             return result
@@ -99,7 +101,12 @@ def render_compiled(r, appendix=False):
         text+='</section>'
     issues=[issue for issue in a.get('issues',[]) if not isinstance(issue,dict) or issue.get('kind')!='empty_chapters']
     if issues:
-        text+='<section class="section" id="section-gaps"><h2>仍需核对</h2>'+''.join('<p class="coverage-warning">'+esc(v.get('message','') if isinstance(v,dict) else v)+'</p>' for v in issues)+'</section>'
+        text+='<section class="section" id="section-gaps"><h2>仍需核对</h2>'
+        for issue in issues:
+            text+='<p class="coverage-warning">'+esc(issue.get('message','') if isinstance(issue,dict) else issue)
+            if isinstance(issue,dict) and issue.get('kind')=='scope_peer_review':text+=' '+cites(issue['refs'])
+            text+='</p>'
+        text+='</section>'
     if appendix:
         text+=evidence_html(list(refs.values()))
     return text

@@ -350,13 +350,19 @@ class ReportWorkspace:
             raise ValueError('文稿写作方式无效')
         if composition_mode=='source_compiled' and template!='auto':
             raise ValueError('快速编排请使用按资料自动组织')
+        scope=body.get('content_scope','')
+        if not isinstance(scope,str) or len(scope)>1200:
+            raise ValueError('内容范围请控制在1200字以内')
+        scope=scope.strip()
+        if scope and (template!='auto' or composition_mode!='model_written' or phase!='complete'):
+            raise ValueError('独立的撰写范围适用于按资料自动组织并生成完整文稿')
         with self.lock:
             if self.worker and self.worker.is_alive(): raise ValueError('已有文稿正在生成，请等待完成')
             selected, units = self.snapshot(body.get('sources'))
             job_id = uuid.uuid4().hex
             job = {'id':job_id,'status':'queued','stage':'资料快照已保存，准备整理','started':requested_at}
             self.jobs[job_id] = job
-            self.worker = threading.Thread(target=self._run,args=(job_id,title,template,selected,units,focus,phase=='outline',composition_mode),daemon=True)
+            self.worker = threading.Thread(target=self._run,args=(job_id,title,template,selected,units,focus,phase=='outline',composition_mode,scope),daemon=True)
             self.worker.start()
             return dict(job)
 
@@ -433,7 +439,7 @@ class ReportWorkspace:
         finally:
             with self.lock:self.composing_report=None
 
-    def _run(self, jid, title, template, selected, units, focus='', stop_after_outline=False,composition_mode='model_written'):
+    def _run(self, jid, title, template, selected, units, focus='', stop_after_outline=False,composition_mode='model_written',scope=''):
         try:
             # Auto reports use immutable source snapshots only. Holding the global
             # mutation lock during every chapter would also block note navigation
@@ -448,13 +454,21 @@ class ReportWorkspace:
                         self.write(report)
                         self.jobs[jid]['report_id']=report['id']
                 report = self.build(title,template,selected,units,lambda s:self._stage(jid,s),focus=focus,
-                                    stop_after_outline=stop_after_outline,on_checkpoint=checkpoint,composition_mode=composition_mode)
+                                    stop_after_outline=stop_after_outline,on_checkpoint=checkpoint,composition_mode=composition_mode,content_scope=scope)
                 with self.lock:
                     self.write(report)
                     status=report.get('adaptive',{}).get('status')
                     partial=status in ('partial','reading_paused')
                     label='阅读进度已保存，可继续阅读' if status=='reading_paused' else ('提纲已保存，可调整章节后继续成稿' if status=='outline' else ('部分成稿已保存，请查看未覆盖项' if partial else '文稿已保存到本机'))
                     self.jobs[jid].update(status='done',stage=label,partial=partial,report_id=report['id'],elapsed=round(time.time()-self.jobs[jid]['started'],2))
+                    adaptive=report.get('adaptive',{})
+                    trace=adaptive.get('trace',[])
+                    import logging
+                    logging.getLogger(__name__).info(
+                        'report_job timing mode=%s status=%s sources=%d units=%d selected_facts=%s calls=%s writing_calls=%d known_input_tokens=%d elapsed_s=%.3f',
+                        composition_mode,status,len(selected),len(units),adaptive.get('coverage',{}).get('selected_facts'),
+                        report.get('generation',{}).get('calls'),sum(str(t.get('phase','')).startswith('write-') and not t.get('cached') for t in trace),
+                        sum(t.get('input_tokens',0) or 0 for t in trace if not t.get('cached')),time.time()-self.jobs[jid]['started'])
         except Exception as exc:
             import logging
             logging.exception('Report workspace generation failed')
@@ -506,7 +520,7 @@ class ReportWorkspace:
             with self.lock:self.composing_report=None
 
     def build(self,title,template,selected,units,stage=lambda _:None,focus='',stop_after_outline=False,prepared=None,outline_override=None,
-              resume_reading=None,on_checkpoint=None,composition_mode='model_written'):
+              resume_reading=None,on_checkpoint=None,composition_mode='model_written',content_scope=''):
         refs, records, tables, actions = [], [], [], []
         def register(u,a,b):
             ref=make_ref(u,a,b)
@@ -584,6 +598,16 @@ class ReportWorkspace:
                 return report
             def checkpoint(adaptive,generation):
                 if on_checkpoint:on_checkpoint(envelope(adaptive,[],copy.deepcopy(generation)))
+            if composition_mode=='model_written' and saved is None and not stop_after_outline:
+                from . import report_scoped_writing
+                scope=content_scope or report_scoped_writing.legacy_scope(focus)
+                if scope:
+                    adaptive,claims,receipt=report_scoped_writing.generate(
+                        self.engine,title,scope,focus,units,register,stage,self.directory/'.adaptive-cache')
+                    result=envelope(adaptive,claims,receipt)
+                    result['content_scope']=scope
+                    result['limitations']=['正文仅依据所选范围内的原文；引用可回到生成时快照核对。']
+                    return result
             adaptive, claims, generation = generate(self.engine,title,focus,units,register,stage,self.directory/'.adaptive-cache',
                                                    stop_after_outline=stop_after_outline,prepared=prepared,outline_override=outline_override,
                                                    resume_reading=resume_reading,reading_checkpoint=checkpoint if on_checkpoint else None)

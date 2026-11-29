@@ -60,6 +60,8 @@ def render_adaptive(r,appendix=False):
     for i,c in enumerate(a.get('chapters',[]),1):
         key='chapter-'+str(c['id'])
         text+=f'<section class="section adaptive-chapter" id="section-{esc(key)}"><div class="section-head"><h2>{esc(c["title"])}</h2><button class="edit" data-edit="{esc(key)}">编辑说明</button></div>'
+        if c.get('retained_source_count'):
+            text+=f'<p class="coverage-warning">本章有 {int(c["retained_source_count"])} 段保留原文，改写未通过完整性核对。</p>'
         if notes.get(key):
             text+='<p class="edited-copy">'+esc(notes[key]).replace('\n','<br>')+'</p><small class="tag amber">人工补充 · 待复核</small>'
         for p in c.get('paragraphs',[]):

@@ -8,7 +8,8 @@
   const hooks = window.PocketMemoryUpdateHooks;
   if (!hooks || !$('#app-update-panel')) return;
   const ACTIVE = new Set(['downloading', 'verifying', 'ready', 'restarting']);
-  const LABELS = {preview: '待检查', idle: '待检查', checking: '检查中', unpublished: '尚未发布', available: '可更新', current: '无需更新', unavailable: '连接未完成', downloading: '下载中', verifying: '校验中', ready: '准备就绪', restarting: '正在重启', error: '未完成'};
+  const FAILED_RESULTS = new Set(['rolled_back', 'not_updated', 'error', 'recovery_required']);
+  const LABELS = {preview: '待检查', idle: '待检查', installation_check: '安装核验中', checking: '检查中', unpublished: '尚未发布', available: '可更新', current: '无需更新', unavailable: '连接未完成', downloading: '下载中', verifying: '校验中', ready: '准备就绪', restarting: '正在重启', error: '未完成'};
   const RESUME_KEY = 'pocket-memory-update-resume-v1';
   const DISMISS_KEY = 'pocket-memory-update-dismissed-version';
   const UPDATE_CONTROLS = '#app-update-panel, #settings-dialog .dialog-header, #settings-button, #app-update-notice, [data-tab-target="app-update"]';
@@ -24,6 +25,7 @@
   let connectionSince = 0;
   let connectionPaused = false;
   let localError = '';
+  let failedInstallTarget = '';
   let suppressActiveNotice = false;
   let repairNoticeDismissed = false;
   let resume = readStored(RESUME_KEY, true);
@@ -123,9 +125,22 @@
     $('#app-update-notes').textContent = notes;
     $('#app-update-error').hidden = !failed;
     $('#app-update-error').textContent = String(localError || (state === 'error' ? info.message : '') || '').slice(0, 700);
-    $('#app-update-recovery').hidden = !needsRepair;
-    const recoverySteps = needsRepair ? info.recovery.steps : [];
+    const resultTarget = version(info?.last_result?.target_version);
+    const latestTarget = version(info?.latest_version);
+    const lastAttemptFailed = FAILED_RESULTS.has(info?.last_result?.state) && (
+      state === 'available' && (!resultTarget || resultTarget === latestTarget)
+      || state === 'idle' && !resultTarget);
+    const startRejected = failedInstallTarget && (state === 'idle'
+      || state === 'available' && latestTarget === failedInstallTarget);
+    const showRecovery = !active && !checking && !locked && !info?.transaction_recovery
+      && (needsRepair || state === 'error' || lastAttemptFailed || startRejected);
+    $('#app-update-recovery').hidden = !showRecovery;
+    const hasReplacementSteps = info?.recovery?.action === 'replace_full_installation'
+      && Array.isArray(info.recovery.steps) && info.recovery.steps.length > 0;
+    $('#app-update-full-package-help').hidden = !showRecovery || hasReplacementSteps;
+    const recoverySteps = needsRepair && Array.isArray(info?.recovery?.steps) ? info.recovery.steps : [];
     const recoveryList = $('#app-update-recovery-steps');
+    recoveryList.hidden = recoverySteps.length === 0;
     const stepsKey = JSON.stringify(recoverySteps);
     if (recoveryList.dataset.steps !== stepsKey) {
       recoveryList.replaceChildren(...recoverySteps.map(text => {const li = document.createElement('li'); li.textContent = text; return li;}));
@@ -150,7 +165,7 @@
     const installVisible = info?.has_update === true && info?.preview !== true;
     $('#app-update-start').hidden = !installVisible;
     $('#app-update-start').disabled = needsRepair || info?.can_update !== true || info?.preview === true || active || locked || checking || submitting;
-    $('#app-update-check').disabled = preparing || submitting || checking || (locked && !connectionPaused);
+    $('#app-update-check').disabled = (!info && !localError && !connectionPaused) || state === 'installation_check' || preparing || submitting || checking || (locked && !connectionPaused);
     $('#app-update-check').textContent = connectionPaused ? '重新连接' : paused ? '重新核对状态' : failed ? '重试检查' : checking ? '正在检查…' : '检查更新';
     $('#app-update-diagnostic').hidden = !failed && !info?.transaction_recovery;
     $('#app-update-diagnostic').disabled = !info?.diagnostic;
@@ -193,17 +208,18 @@
     const now = version(data.current_version);
     const failedResult = data.state === 'error' || data.retry_blocked === true || Boolean(data.transaction_recovery)
       || (data.installation_integrity && !['ok','not_applicable'].includes(data.installation_integrity.status))
-      || data.recovery?.action === 'replace_full_installation' || ['rolled_back','not_updated','error','recovery_required'].includes(data.last_result?.state);
+      || data.recovery?.action === 'replace_full_installation' || FAILED_RESULTS.has(data.last_result?.state);
     if (now && resume.previous && now !== resume.previous && (!resume.target || now === resume.target) && !failedResult && confirmedSuccess) {
       resume = {...resume, phase: 'complete', installed: now};
       store(RESUME_KEY, resume);
       location.replace(safeAddress(resume.address));
       return true;
     }
-    if (!submitting && !preparing && now && !ACTIVE.has(data.state) && data.state !== 'checking') {
+    if (!submitting && !preparing && now && !ACTIVE.has(data.state) && !['checking', 'installation_check'].includes(data.state)) {
       // /start publishes its active state before responding. A fresh, idle
       // status after disconnection therefore confirms no install is running.
       localError = failedResult ? '' : `应用已重新连接，当前${now === resume.previous ? '仍' : ''}为 v${now}。可重新检查更新。`;
+      if (now === resume.previous && now !== resume.target) failedInstallTarget = version(resume.target);
       starting = false; disconnected = false; connectionSince = 0; connectionPaused = false; setLocked(false);
       resume = null; store(RESUME_KEY, null);
     }
@@ -213,6 +229,7 @@
   function accept(data) {
     if (finishConnection(data)) return;
     info = data;
+    if (data.state === 'current' || ACTIVE.has(data.state)) failedInstallTarget = '';
     if (ACTIVE.has(data.state)) {
       starting = false;
       setLocked(true);
@@ -224,7 +241,7 @@
     if (checking && ['available','current','unpublished','unavailable','error'].includes(data.state)) checking = false;
     if (!locked) disconnected = false;
     render();
-    if (ACTIVE.has(data.state) || starting || checking || locked) schedule(data.state === 'restarting' ? 1800 : 1000);
+    if (ACTIVE.has(data.state) || ['installation_check', 'checking'].includes(data.state) || starting || checking || locked) schedule(data.state === 'restarting' ? 1800 : 1000);
     else if (panelOpen()) schedule(10000);
   }
 
@@ -253,8 +270,8 @@
   }
 
   async function check() {
-    if (submitting || preparing || checking) return;
-    if (connectionPaused) {
+    if (submitting || preparing || checking || info?.state === 'installation_check') return;
+    if (connectionPaused || !info) {
       connectionPaused = false; connectionSince = Date.now(); localError = ''; render(); await refresh(); return;
     }
     if (locked) return;
@@ -268,6 +285,7 @@
     if (submitting || preparing || locked || info?.preview === true || info?.can_update !== true) return;
     localError = hooks.busyReason();
     if (localError) { render(); return; }
+    failedInstallTarget = '';
     connectionSince = 0; connectionPaused = false; disconnected = false; suppressActiveNotice = false;
     clearTimeout(timer); preparing = true; setLocked(true); render();
     let sent = false;
@@ -279,6 +297,7 @@
       schedule(700);
     } catch (error) {
       if (!sent || error.status) {
+        if (sent) failedInstallTarget = version(info?.latest_version);
         starting = false; setLocked(false); resume = null; store(RESUME_KEY, null);
         localError = error.message || '更新尚未开始，请稍后重试。';
       } else {

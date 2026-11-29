@@ -18,8 +18,57 @@ from . import report_structured as structure
 PROTOCOL = 'explicit-section-selection-v1'
 
 
+def _plain_sections(units):
+    """Recognize repeated peer headings surviving plain-text import.
+
+    Keep offsets in the original chunks, including continuations in the next
+    chunk. General prose or a list without independent titles stays on the
+    existing path. Applicable common preconditions remain dependencies.
+    """
+    if any(u.get('field') not in ('content','document_text') for u in units):
+        return None
+    lines = structure._lines(units)
+    if any(line['code'] or re.match(r'\s*(?:#{1,6}\s|\||<table)', line['content']) for line in lines):
+        return None
+    anchors = {}
+    for pattern in (
+        r'^\s*([^\s⭐★☆][^，。；：、⭐★☆]{0,35}?)\s+[⭐★☆]{1,5}\s*$',
+        r'^\s*第(?:[一二三四五六七八九十百]+|\d+)(?:项|道|类|种|条|部分|个主题)(?:是|为|[：:])\s*([^，。；：、]{2,36})(?:[，。；：、]|$)',
+    ):
+        anchors = {i:m[1].strip() for i,line in enumerate(lines)
+                   if (m:=re.match(pattern,line['content']))}
+        if len(set(anchors.values())) >= 2:
+            break
+    else:
+        return None
+    first = min(anchors)
+    chapters = []
+    for i,line in enumerate(lines):
+        unit, start, end = line['unit'], line['start'], line['end']
+        text = line['content'].strip()
+        if not text:
+            continue
+        if i < first:
+            # Before an enumerated list, independent prose paragraphs and a
+            # semicolon followed by an explicit subject change are selectable.
+            new = not chapters or not lines[i-1]['content'].strip()
+            if i and re.search(r'[；;]\s*$',lines[i-1]['content']) and re.match(r'[^，；。]{1,16}(?:则|却|相反)',text):
+                new = True
+            if new:
+                chapters.append(dict(title=re.split(r'[，；。]',text)[0][:32],segments=[]))
+        elif i in anchors:
+            chapters.append(dict(title=anchors[i],segments=[]))
+        structure._append_range(chapters[-1]['segments'],unit,start,end)
+    # When introductory prose sets conditions for every listed item, use the
+    # existing dependency-aware fallback rather than silently splitting it.
+    intro = ''.join(line['content'] for line in lines[:first])
+    if re.search(r'适用于|共同前提|统一要求|均须|均应|一律|除非|下列.{0,12}(?:须|应|必须)',intro):
+        return None
+    return dict(chapters=chapters,omissions=[],coverage=structure._coverage(units,chapters,[],None))
+
+
 def _single_stream(units, register):
-    planned = structure.plan(units)
+    planned = structure.plan(units) or _plain_sections(units)
     if planned is None:
         return None
     by_unit = {u['unit_id']: u for u in units}

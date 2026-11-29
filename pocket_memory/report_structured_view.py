@@ -36,7 +36,7 @@ def prose_paragraph(text):
     return '<p>'+inline(text)+'</p>'
 
 
-def body_html(text,title=''):
+def body_html(text,title='',*,plain_text=False):
     heading=re.match(r'^(?:[ \t]*\r?\n)* {0,3}#{1,6}[ \t]+([^\n]+)\n?',text)
     if heading and title:
         value=heading[1].strip();end=heading.end()
@@ -53,7 +53,14 @@ def body_html(text,title=''):
         value=re.sub(r'(?m)^(#{1,6}[ \t]+\d+[.、)])\s*\n(?=([^#>\n][^\n]{0,119})(?:\n|$))',
                     lambda m:m[1]+' ' if not re.search(r'[：:。；]',m[2]) else m[0],value)
         return value
-    return render_body(format_outside_code(text,repair_wraps))
+    return render_body(format_outside_code(text,repair_wraps),plain_text=plain_text)
+
+
+def chapter_body(chapter, units, layout, title=''):
+    from .report_reading_view import chapter_text
+    text_sources={r['source_id'] for r in layout.get('receipts',[]) if r.get('type')=='txt'}
+    plain_text=all(units[s['unit_id']]['source_id'] in text_sources for s in chapter['segments'])
+    return body_html(chapter_text(chapter, units, layout), title, plain_text=plain_text)
 
 
 def render_structured(r,appendix=False):
@@ -87,8 +94,7 @@ def render_structured(r,appendix=False):
             else:
                 out+='<div class="source-segment">'+body_html(segment['text'],ch['title'])+'<p class="source-citation">'+citation_html(ref)+'</p></div>'
         if document_layout:
-            from .report_reading_view import chapter_text
-            out+='<div class="source-segment source-reading">'+body_html(chapter_text(ch,units,layout),ch['title'])+''.join(citations)+'</div>'
+            out+='<div class="source-segment source-reading">'+chapter_body(ch,units,layout,ch['title'])+''.join(citations)+'</div>'
         out+='</section>'
     if appendix:
         out+=evidence_html([ref for ref in refs.values() if ref['id'] in used])

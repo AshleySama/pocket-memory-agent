@@ -521,7 +521,8 @@ def generate(engine, title, focus, units, register, stage=lambda _: None, cache_
     contract = dict(base_contract, brief_structure_sha256=c._hash(dict(frames=frames, omissions=omissions, groups=groups)))
     output_tokens = selection_output_tokens(_selection_candidates(groups))
     configuration = model_contract(engine)
-    use_rules = (bool(exact_plan) and not exact_plan['needs_model']) or sr.enabled(sectioned, groups, units, focus)
+    use_rules = (bool(exact_plan) and not exact_plan['needs_model']) or sr.enabled(sectioned, groups, units, focus) or (
+        os.environ.get('POCKET_MEMORY_SCOPE_FILTER') == '1' and bool(sr.exact.named_sections(focus, groups)))
     if use_rules:
         configuration.update(response_protocol=sr.PROTOCOL,
             scope_implementation=_code_digest(sr.__loader__.get_code(sr.__name__)),
@@ -626,6 +627,10 @@ def generate(engine, title, focus, units, register, stage=lambda _: None, cache_
     if organization_status == 'complete' and not stop_after_outline and not selected_cover['complete']:
         raise ValueError('选中的完整原子组未完整入稿，未作为完成的摘编')
     status = 'partial' if organization_status != 'complete' else 'outline' if stop_after_outline else 'complete'
+    if status=='complete' and selected and focus and sectioned is not None:
+        peer_issues=sr.conflicting_section_choices(focus,groups,units,inventory,set(selection['included_group_ids']))
+        if peer_issues:
+            issues.extend(peer_issues);status='partial'
     receipt = dict(calls=calls, reused_calls=reused, cache_reused_calls=reused if prepared is None else 0,
         prepared_reused_calls=reused if prepared is not None else 0, seconds=round(time.monotonic()-started, 3),
         model_blocks=covered['model_read_blocks'], source_cache=source_cache, raw_claims=[], rejected=[], format_recovered=[])

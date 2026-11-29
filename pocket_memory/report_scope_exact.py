@@ -15,6 +15,27 @@ _MISSING={'未提供','未填写','未填','未录入','未设置','空白','为
 
 class Unclear(ValueError):pass
 
+def named_sections(focus, groups):
+    """Only an explicitly named section title is an equality predicate."""
+    if not groups or not all(g.get('source_sections') for g in groups):
+        return None
+    match = re.fullmatch(r'\s*(?:请)?(?:只|仅)(?:整理|保留|选编|汇编|收录)标题(?:为|是)“([^”\n]{1,80})”的(?:章节|小节)[。.]?\s*',focus)
+    if any(g.get('required_group_ids') for g in groups):
+        return None
+    if match:
+        return dict(kind='named_section', title=match[1],
+                    selected=[g['id'] for g in groups if g['title']==match[1]], needs_model=False)
+    # An exhaustive partition of the actual heading vocabulary is also exact.
+    # An unmatched term, a partial heading or an unmentioned peer stays semantic.
+    partition=re.fullmatch(r'(?:请)?(?:只|仅)(?:整理|保留|汇编|收录)(.+?)[，,；;](?:不(?:含|包括|包含|收录)|排除)(.+?)[。.]?',focus.strip())
+    if not partition:
+        return None
+    names={g['title'] for g in groups}; yes=set(_list(partition[1],names)); no=set(_list(partition[2],names))
+    if not yes or not no or yes & no or yes|no != names:
+        return None
+    return dict(kind='named_section',titles=sorted(yes),excluded_titles=sorted(no),
+                selected=[g['id'] for g in groups if g['title'] in yes],needs_model=False)
+
 def _clean(s):
     return re.sub(r'\s+','',s).strip('“”「」《》\"\' ')
 

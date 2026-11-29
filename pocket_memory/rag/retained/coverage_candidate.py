@@ -14,6 +14,9 @@ from .prepared_pipeline import PreparedStable
 from .preserved_units import OriginalUnits,MIN_NOTE_CHARS
 from .coverage_contract import CoverageContract
 from .evidence_contract import assemble, guard, locations
+from .closed_list_context import FACET, OPERATIONS, question_spec, select_context
+from .field_reading import field_messages, field_reading
+from . import register_policy
 from . import evidence_bridge as canonical
 VERSION='rag-sentence-coverage-v4'
 
@@ -24,6 +27,15 @@ class Candidate:
         self.bridge=canonical.Bridge(self.stable,context.store.db_path)
         self.original_units=OriginalUnits(self.stable)
         self.coverage=CoverageContract(self.stable)
+        self._last_list_context = (None, None)
+
+    def list_context(self, question):
+        # A Candidate belongs to a single immutable revision and allowed scope.
+        # Both the early lookup and the model route read these source records.
+        if self._last_list_context[0] != question:
+            sources = select_context(question, self.stable, self.bridge.ocr)
+            self._last_list_context = (question, sources)
+        return self._last_list_context[1]
     def __getattr__(self,name):return getattr(self.stable,name)
     @property
     def engine(self):return self.stable.engine
@@ -39,6 +51,25 @@ class Candidate:
             for h in p.get('retrieved',[]) if hasattr(h,'node')}
         ordinary=p.get('ordinary_context_contract',False)
         affected=p['route']=='standard_retrieval' or (ordinary and len(families)>1 and len(canonical.facets(question))>1)
+        if ordinary or p['route']=='standard_retrieval':
+            focused=self.list_context(question)
+            if focused is not None:
+                rules = register_policy.bulletin_conditions(question,self.stable.notes,focused)
+                sources,audit=assemble(focused if rules else field_reading(question, focused, self.stable.notes))
+                spec = question_spec(question)
+                if spec and spec[0] is OPERATIONS[0] and not FACET.search(question):
+                    for source in sources[1:]:
+                        spans = register_policy.linked_field_spans(sources[0],source,self.stable.notes)
+                        if spans:
+                            source['original_field_rule_spans'] = spans
+                    messages = field_messages(question,sources)
+                else:
+                    messages = self.stable.contract.messages(question,sources)
+                tokens=self.stable.contract.count(messages)
+                if tokens+512+128<=3072:
+                    return dict(mode='single_free_text',sources=sources,messages=messages,
+                        baseline_route=p['route'],evidence_bridge=dict(selection='unique_closed_original_list'),
+                        assembly=audit,input_tokens=tokens,context_fits=True,bulletin_conditions=rules)
         # On the bridge route only OriginalUnits could consume this preparation.
         # Skip its full retrieval/reranking only when every possible note is
         # known to fail that adapter's shared minimum-length requirement.
@@ -86,7 +117,10 @@ class Candidate:
                 answer_status='incomplete',citation_validation=dict(passed=True,errors=[]),trace=dict(closeout=dict(mode='blocked_budget',version=VERSION),generation_calls=0))
         generated=completion(self.engine._llm,messages=p['messages'],max_tokens=512,temperature=0)
         ch=generated['choices'][0]
-        response=guard(dict(answer=ch['message']['content'] or '',provided_sources=p['sources'],sources=[],
+        answer_text, sources = ch['message']['content'] or '', p['sources']
+        if p.get('bulletin_conditions'):
+            answer_text,sources = register_policy.bind_bulletin_conditions(answer_text,sources,p['bulletin_conditions'])
+        response=guard(dict(answer=answer_text,provided_sources=sources,sources=[],
             trace=dict(messages=p['messages'],closeout=dict(mode='single_free_text',version=VERSION),
                 assembly=p['assembly'],evidence_bridge=p['evidence_bridge'],baseline_route=p['baseline_route'],
                 budget=dict(context=3072,input_tokens=p['input_tokens'],output=512,margin=128),

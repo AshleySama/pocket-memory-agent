@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Whole-source reading -> source-bound ledger -> outline -> chapter drafting.
 
 Uses installed LlamaIndex SentenceSplitter, without a remote tokenizer or LLM.
@@ -8,7 +6,7 @@ Only the application owns source ranges and citation IDs. Structural validation
 is not a claim of semantic correctness; generated prose remains a review draft.
 """
 from __future__ import annotations
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 import hashlib
 import importlib.metadata
 import copy

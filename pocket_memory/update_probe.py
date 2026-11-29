@@ -49,7 +49,10 @@ def run_probe(config, data_dir, frontend, host, port):
     token = os.environ.get('PM_UPDATE_HEALTH_TOKEN', '')
     if not token:
         raise ValueError('启动检查缺少一次性令牌')
+    from pocket_memory.startup_health import StartupHealthProof
+    proof = StartupHealthProof()
     result = check_inputs(config, data_dir, frontend)
+    proof.seal(result['installation_integrity'])
     from pocket_memory.legacy_update_handoff import stage_handoff
     stage_handoff(config, data_dir)
     class Handler(BaseHTTPRequestHandler):
@@ -67,7 +70,7 @@ def run_probe(config, data_dir, frontend, host, port):
             if self.path != '/api/update-health' or not self.authorized():
                 self.reply(403, {'error': '启动检查期间不可访问资料'})
                 return
-            integrity = runtime_integrity()
+            integrity = proof.status()
             self.reply(200, dict(result, token=token, installation_integrity=integrity,
                                 ok=integrity['status'] in {'ok', 'not_applicable'}))
         def do_POST(self):

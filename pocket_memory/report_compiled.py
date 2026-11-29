@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Lossless source compilation with one optional, bounded organization request.
 
 The model proposes editorial organization from a directory and exact previews.
@@ -7,7 +5,7 @@ It neither reads all sources nor supplies the factual report body. Complete
 source coverage and model preview coverage are deliberately separate receipts.
 """
 from __future__ import annotations
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 import copy
 import hashlib
 import importlib.metadata

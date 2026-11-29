@@ -9,6 +9,7 @@ selection.json for a separate post-run review. One local HTTP request per case.
 from __future__ import annotations
 from pocket_memory.rag.performance import completion
 from pocket_memory.rag.performance import timed, span, metric
+from .answer_instructions import render_context
 
 from pathlib import Path
 import re
@@ -213,7 +214,6 @@ class Candidate:
         began = time.perf_counter()
         results, scope = self.retrieve(question)
         packed, omitted = self.pack(results)
-        context = '\n\n'.join(item['prompt_block'] for item in packed)
         system = (
             '你是本地资料问答助手。只依据提供的参考资料回答，不使用常识补齐缺失事实。'
             '逐一回答问题要求的字段、阶段、步骤或条件，保持原文的对象、次序、数字和命令。'
@@ -229,6 +229,7 @@ class Candidate:
                 '方括号编号只能指参考资料块，表格行号、编号列和步骤号都不是引用编号。'
                 '请在对应事实的句末直接引用，不在末尾另列“支持资料编号”。'
                 '需澄清或未找到答案时，说明具体缺失的信息即可；不要为信息不存在列出一串引用，也不要重复拒答。')
+        context, system = render_context(question, packed, system)
         user = f'参考资料：\n{context or "（未匹配到指定资料）"}\n\n问题：{question}'
         messages = [{'role':'system','content':system},{'role':'user','content':user}]
         generated = completion(self.engine._llm,

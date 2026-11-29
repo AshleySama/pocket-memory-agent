@@ -1,12 +1,10 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Receipt-verified built-in executor, with explicit v2 worker-free delivery.
 
 The downloaded update supplies no executable hooks. Only the currently installed
 program is copied and executed; normal update transaction guards remain in force.
 """
 from __future__ import annotations
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 import os
 from pathlib import Path
 import re

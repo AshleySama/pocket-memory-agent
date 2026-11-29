@@ -7,6 +7,7 @@ This validates bounded structural claims, not arbitrary natural-language entailm
 """
 import copy
 from . import table_contract as tables
+from . import ocr_office_rows
 
 def validate_projection(question, scope, payload, notes, ocr):
     from .field_projection import (revision, request_fields, resolve_scope, typed_ocr_rows,
@@ -62,6 +63,14 @@ def validate_projection(question, scope, payload, notes, ocr):
                 if operation['kind']=='cross_cell_compare':
                     if len(operation['operands'])!=2 or len({o['entity'] for o in operation['operands']})!=2:
                         errors.append('unbound_comparison')
+                    continue
+                if operation['kind']=='all_equal_to_value':
+                    field=operation['field']
+                    if (set(operation['entities'])!={r['entity'] for r in records}
+                            or len(set(operation['entities']))<2 or any(field not in r['values'] for r in records)
+                            or any(not any(row['values'][t['headers'].index(field)]==operation['value']
+                                           for row in t['rows']) for t in parsed)):
+                        errors.append('unproved_comparison_target')
                     continue
                 if (operation['kind']!='same_field_across_entities' or len(set(operation['entities']))<2
                     or set(operation['entities'])!={r['entity'] for r in records}
@@ -123,6 +132,19 @@ def validate_projection(question, scope, payload, notes, ocr):
             if len(spans)!=1 or (spans[0]['char_start'],spans[0]['char_end_exclusive'])!=(t['header_start'],last):
                 errors.append('absence_requires_all_saved_rows')
             if request_fields(question,t,[payload['entity']],notes)!=payload['requested']:errors.append('absence_request_mismatch')
+    elif kind=='ocr_office_row':
+        sid = payload['source_id']
+        proven = ocr_office_rows.match(question,ocr.get(sid,''))
+        if not proven or payload['record']!=proven or not scope.strict or set(scope.pairs)!={sid}:
+            errors.append('ocr_requested_row_and_columns_not_proved')
+        elif (len(refs)!=1 or refs[0]['source_id']!=sid or refs[0]['source_field']!='ocr_text'
+              or [(r['char_start'],r['char_end_exclusive']) for r in refs[0]['raw_evidence']]
+                 !=[proven['header_span'],proven['row_span']]):
+            errors.append('ocr_original_header_and_row_required')
+        elif [(s.get('char_start'),s.get('char_end_exclusive'),s.get('quote'),s.get('field'),
+               s.get('source_revision'),s.get('source_id')) for s in refs[0].get('display_spans',[])] != [
+                 (a,b,ocr[sid][a:b],'ocr_text',refs[0]['source_revision'],sid) for a,b in proven['value_spans']]:
+            errors.append('ocr_original_cell_offsets_required')
     elif kind=='ocr_typed_record':
         sid=payload['source_id'];row=payload['record']
         if row not in typed_ocr_rows(ocr.get(sid,'')): errors.append('ocr_record_structure_not_proved')
@@ -177,6 +199,18 @@ def render_projection(payload):
             result='相同' if all(v and v.strip() for v in values) and len(set(values))==1 else '不完全相同'
             if not all(v and v.strip() for v in values):result='存在空单元格或缺失列，无法完整比较'
             lines.append(f'{col}比较：{result}。'+''.join(f'[{i}]' for i in range(1,len(refs)+1)))
+        for operation in payload['requested']['operations']:
+            if operation['kind']!='all_equal_to_value':
+                continue
+            field,value=operation['field'],operation['value']
+            cells=[r['values'][field] for r in records]
+            if any(c and c!=value for c in cells):
+                result=f'并非全部为“{value}”'
+            elif not all(cells):
+                result=f'有空单元格，无法确认是否全部为“{value}”'
+            else:
+                result=f'均为“{value}”'
+            lines.append(f'{field}：{result}。'+''.join(f'[{i}]' for i in range(1,len(refs)+1)))
         for comparison in payload.get('cell_comparisons',[]):
             left,right=comparison['operands'];values=[left['value'],right['value']]
             result=('存在空单元格，无法确认' if not all(v and v.strip() for v in values)
@@ -208,6 +242,11 @@ def render_projection(payload):
         refs[0]['coverage_notice']='完整覆盖当前保存的这张表；不代表原始图片或外部资料。'
         fields='、'.join(payload['requested']['fields'])
         lines.append(f'在《{refs[0]["title"]}》当前保存表格的全部 {payload["row_count"]} 条记录中，未找到“{payload["entity"]}”；不能据此给出其{fields}。[1]')
+        status='answered'
+    elif kind=='ocr_office_row':
+        r=payload['record']
+        lines=[f'按已保存的 OCR 表头，“{r["name"]}”这一行列为：',
+               *(f'- {h}：{v} [1]' for h,v in r['fields'])]
         status='answered'
     elif kind=='ocr_typed_record':
         r=payload['record']

@@ -853,17 +853,17 @@ function renderInlineNoteContent(text, terms = []) {
   return html + renderText(source.slice(cursor));
 }
 
-function renderCitationNoteSlice(text, start, spans) {
+function renderCitationNoteSlice(text, start, spans, renderText = renderInlineNoteContent) {
   const chars = Array.from(text);
   let cursor = 0, html = '';
   for (const span of spans) {
     const a = Math.max(0, span.char_start - start), b = Math.min(chars.length, span.char_end_exclusive - start);
     if (a >= b || a < cursor) continue;
-    html += renderInlineNoteContent(chars.slice(cursor, a).join(''), []);
-    html += '<mark>' + renderInlineNoteContent(chars.slice(a, b).join(''), []) + '</mark>';
+    html += renderText(chars.slice(cursor, a).join(''), []);
+    html += '<mark>' + renderText(chars.slice(a, b).join(''), []) + '</mark>';
     cursor = b;
   }
-  return html + renderInlineNoteContent(chars.slice(cursor).join(''), []);
+  return html + renderText(chars.slice(cursor).join(''), []);
 }
 
 function renderNoteContent(content, terms = [], { citationEvidence = "", citationSpans = null } = {}) {
@@ -872,35 +872,39 @@ function renderNoteContent(content, terms = [], { citationEvidence = "", citatio
   //   1. Markdown 表格：每行以 | 开头并以 | 结尾
   //   2. Tab 分隔表格：每行含 \t，且至少 2 行有相同列数（兼容旧笔记和 Excel 粘贴）
   const lines = String(content).split("\n");
-  const citationRecords = citationTableRecords(citationEvidence);
+  const exact = Array.isArray(citationSpans);
+  if (exact) citationSpans = citationSpans.filter(span => span.field === 'content');
+  const citationRecords = exact ? [] : citationTableRecords(citationEvidence);
   let html = "";
   let tableLines = [];
   let tableType = null; // "markdown" | "tab"
 
   const flushTable = () => {
     if (tableLines.length === 0) return;
-    let rows;
-    if (tableType === "markdown") {
-      // Markdown 表格：去掉首尾 |，按 | 分割
-      rows = tableLines.map((line) => {
-        const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-        return trimmed.split("|").map((cell) => cell.trim());
+    const markdown = tableType === "markdown";
+    const rows = tableLines.map(({line, start}) => {
+      const first = markdown ? line.indexOf('|') + 1 : 0;
+      const raw = markdown ? line.slice(first,line.lastIndexOf('|')) : line;
+      let pos = start + Array.from(line.slice(0, first)).length;
+      return raw.split(markdown ? '|' : '\t').map(value => {
+        const pad = value.length - value.trimStart().length;
+        const cell = {text: value.trim(), start: pos + Array.from(value.slice(0,pad)).length};
+        pos += Array.from(value).length + 1;
+        return cell;
       });
-      // 第二行是分隔行（---），跳过
-      rows = rows.filter((row, i) =>
-        !(i === 1 && row.every((cell) => /^:?-{2,}:?$/.test(cell)))
-      );
-    } else {
-      // Tab 分隔表格：按 \t 分割
-      rows = tableLines.map((line) => line.split("\t").map((cell) => cell.trim()));
-    }
+    }).filter((row,i) => !(markdown && i===1 && row.every(cell => /^:?-{2,}:?$/.test(cell.text))));
+    const headers = rows[0].map(cell => cell.text);
     html += '<table class="note-table"><tbody>';
     rows.forEach((row, i) => {
       const tag = i === 0 ? "th" : "td";
       const rowTerms = citationRecords.length
-        ? (i === 0 ? [] : citationTableRowTerms(row, rows[0], citationRecords))
+        ? (i === 0 ? [] : citationTableRowTerms(row.map(cell => cell.text), headers, citationRecords))
         : terms;
-      const cells = row.map((cell) => `<${tag}>${highlightText(cell, rowTerms)}</${tag}>`).join("");
+      const cells = row.map(cell => {
+        const text = exact ? renderCitationNoteSlice(cell.text, cell.start, citationSpans, escapeHtml)
+          : highlightText(cell.text, rowTerms);
+        return `<${tag}>${text}</${tag}>`;
+      }).join("");
       html += `<tr>${cells}</tr>`;
     });
     html += "</tbody></table>";
@@ -928,11 +932,11 @@ function renderNoteContent(content, terms = [], { citationEvidence = "", citatio
     if (mdRow && (!tableType || tableType === "markdown")) {
       flushText();
       tableType = "markdown";
-      tableLines.push(line);
+      tableLines.push({line, start: lineStart});
     } else if (tabRow && (!tableType || tableType === "tab")) {
       flushText();
       tableType = "tab";
-      tableLines.push(line);
+      tableLines.push({line, start: lineStart});
     } else {
       flushTable();
       if (!textBuffer.length) textStart = lineStart;
@@ -1766,9 +1770,6 @@ function renderReferenceNoteHtml(note, terms = [], { citationEvidence = "", cita
   const tags = (note.tags || []).slice(0, 2).map((tag) => (
     `<span class="tag-chip"><span>#${highlightText(tag, terms)}</span></span>`
   )).join("");
-  const ocr = note.attachment_path && note.ocr_status !== "not_applicable" && note.ocr_text
-    ? `<section class="reference-ocr"><strong>图片识别文字</strong><pre>${highlightText(note.ocr_text, terms)}</pre></section>`
-    : "";
   return `
     <article class="note reference-note" aria-label="参考笔记只读预览">
       <div class="note-meta reference-note-meta">
@@ -1779,21 +1780,26 @@ function renderReferenceNoteHtml(note, terms = [], { citationEvidence = "", cita
       ${note.attachment_path ? `<img class="note-image" src="/data/${escapeHtml(note.attachment_path)}" alt="笔记图片">` : ""}
       <div class="note-tabs-bar" data-note-id="${note.id}" data-active-tab="${note.id}"></div>
       <div class="note-tab-content" data-note-id="${note.id}">
-        ${sourcePreview ? renderSourcePreviewNoteContent(note, citationSpans) : `<div class="note-content reference-note-content">${note.content ? renderNoteContent(note.content, terms, { citationEvidence, citationSpans }) : "<p class='muted'>此页签暂无正文。</p>"}</div>`}
+        ${renderReferenceBody(note, terms, citationEvidence, citationSpans, sourcePreview)}
       </div>
-      ${ocr}
     </article>`;
 }
 
-function renderSourcePreviewNoteContent(note, citationSpans) {
-  // Preview ranges describe saved originals, not final-answer support. An empty
-  // array deliberately disables keyword fallback, including table row matching.
+function renderReferenceBody(note, terms, citationEvidence, citationSpans, sourcePreview) {
+  if (sourcePreview && !Array.isArray(citationSpans)) citationSpans = [];
+  const exact = Array.isArray(citationSpans);
   const content = note.content
-    ? renderNoteContent(note.content, [], { citationSpans: Array.isArray(citationSpans) ? citationSpans : [] })
+    ? renderNoteContent(note.content, exact ? [] : terms, { citationEvidence, citationSpans })
     : "<p class='muted'>此页签暂无正文。</p>";
-  const notice = content.includes('<mark>') ? ''
-    : '<p class="muted" role="status">未定位：未能确认这处原文的位置，请在来源中核对。</p>';
-  return `${notice}<div class="note-content reference-note-content">${content}</div>`;
+  const ocrSpans = exact ? citationSpans.filter(s => s.field === 'ocr_text') : [];
+  let ocr = '';
+  if (note.ocr_text && (ocrSpans.length || (note.attachment_path && note.ocr_status !== 'not_applicable'))) {
+    const text = exact ? renderCitationNoteSlice(note.ocr_text, 0, ocrSpans, escapeHtml) : highlightText(note.ocr_text, terms);
+    ocr = `<section class="reference-ocr"><strong>图片识别文字</strong><pre>${text}</pre></section>`;
+  }
+  const notice = exact && !content.includes('<mark>') && !ocr.includes('<mark>')
+    ? '<p class="muted" role="status">未定位：未能确认这处原文的位置，请在来源中核对。</p>' : '';
+  return `${notice}<div class="note-content reference-note-content">${content}</div>${ocr}`;
 }
 
 function canManuallyReorderNotes() {
@@ -2187,6 +2193,8 @@ async function refresh() {
   });
   invalidateNoteTitleSet();
   renderTimeline();
+  if (window.PocketStartup) window.PocketStartup.step('notes', true);
+  else window.__PM_DESKTOP_READY__ = true;
   const sidebarKeys = ["taxonomy", "folders", "embeddingStatus", "intelligenceStatus"];
   const sidebarResults = await Promise.allSettled([
     request("/api/taxonomy"), request("/api/folders"),
@@ -2204,8 +2212,6 @@ async function refresh() {
     setTimeout(() => { if (isCurrent()) scrollToNote(targetId); }, 80);
   }
   scheduleOcrPoll();
-  if (window.PocketStartup) window.PocketStartup.step('notes', true);
-  else window.__PM_DESKTOP_READY__ = true;
   return true;
 }
 
@@ -4559,7 +4565,7 @@ async function switchTab(noteId, tabId, { focusEditor = false, highlightTerms = 
     tabsBar.dataset.activeTab = tabId;
     contentEl.dataset.activeTab = tabId;
     contentEl.innerHTML = isReference
-      ? (sourcePreview ? renderSourcePreviewNoteContent(tabNote, citationSpans) : `<div class="note-content reference-note-content">${tabNote.content ? renderNoteContent(tabNote.content, Array.isArray(citationSpans) ? [] : highlightTerms, { citationEvidence, citationSpans }) : "<p class='muted'>此页签暂无正文。</p>"}</div>`)
+      ? renderReferenceBody(tabNote, highlightTerms, citationEvidence, citationSpans, sourcePreview)
       : renderNoteBody(tabNote, highlightTerms);
     if (!isReference) {
       state.draftNoteSources.set(Number(tabId), tabNote);
@@ -5085,7 +5091,7 @@ function updateAiModeLabel() {
 function updateAiWarmupLabel() {
   const enabled = $("#ai-warmup-on-start").checked;
   $("#ai-warmup-label").textContent = enabled
-    ? "启动后后台加载模型，减少首次问答等待"
+    ? "笔记和草稿就绪后，后台加载模型"
     : "关闭启动预热，首次问答时再加载模型";
 }
 
@@ -5378,13 +5384,15 @@ function renderMarkdown(text) {
 async function validatedNoteCitationSpans(note, spans) {
   // Python offsets count Unicode code points; JS UTF-16 indices must not be used.
   if (!spans.length || !spans.every(span => span && typeof span === 'object') || !globalThis.crypto?.subtle) return [];
-  const body = String(note.content || ''), chars = Array.from(body);
+  const field = spans[0].field;
+  if (!['content','ocr_text'].includes(field) || typeof note[field] !== 'string') return [];
+  const body = note[field], chars = Array.from(body);
   const hash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   const revision = [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join('');
   const result = [], seen = new Set();
   let cursor = 0;
   for (const span of spans.slice().sort((a,b) => a.char_start - b.char_start)) {
-    if (!span || span.field !== 'content' || span.source_id !== note.id ||
+    if (!span || span.field !== field || span.source_id !== note.id ||
         (span.parent_note_id ?? null) !== (note.parent_note_id ?? null) ||
         (span.tab_name ?? '') !== (note.tab_name ?? '') || span.source_revision !== revision ||
         !Number.isSafeInteger(span.char_start) || !Number.isSafeInteger(span.char_end_exclusive) ||

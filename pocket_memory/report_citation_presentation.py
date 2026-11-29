@@ -1,10 +1,8 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Hide generated citation labels without changing report evidence or body text."""
 from html import unescape
 from html.parser import HTMLParser
 import re
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 
 class _CitationPresentation(HTMLParser):
     # Keep original markup (including SVG attribute case), changing only the

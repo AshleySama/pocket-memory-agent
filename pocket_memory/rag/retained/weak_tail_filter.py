@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Conservative review of optional retrieval-channel tails, never a top-k cut.
 
 FlashRank values only trigger inspection; they are not accuracy probabilities.
@@ -9,7 +7,7 @@ Only complete verified units introduced as optional padding can be removed.
 import math
 import re
 import unicodedata
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 from .table_contract import cells, parse_tables, find_entities
 
 VERSION = 'optional-channel-tail-v1'

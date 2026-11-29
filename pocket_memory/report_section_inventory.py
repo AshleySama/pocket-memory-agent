@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Selectable sections from proved source headings, with exact original spans.
 
 Reuses the existing structural reader. A section owns its children and page
@@ -7,7 +5,7 @@ continuations; source snapshots are never rewritten. Unsupported structures
 return None to the existing conservative path.
 """
 from __future__ import annotations
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 import copy
 import re
 

@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Automatic evidence-constrained reports: the model selects, never invents facts.
 
 Complete fact bundles carry subject/condition/list boundaries. The source itself
@@ -10,7 +8,7 @@ import hashlib,json,re,time
 from pathlib import Path
 from .report_digest import atomic_json
 from .report_source_frames import source_frames
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 VERSION='grounded-selection-3'
 OUTPUT=360
 MARGIN=96

@@ -11,6 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from . import table_contract as tables
+from . import ocr_office_rows
 from .source_scope import SourceScopes, TITLE, norm
 from .field_boundary import IDENT, TYPES, STORAGE
 from .request_contract import field_actions, normalized_positions, original_span, bind_operations, endpoint_projection
@@ -119,6 +120,57 @@ def strip_scopes(question, notes):
     for a,b in spans:chars[a:b]=' '*(b-a)
     return ''.join(chars)
 
+_ROLE_REQUESTS = (
+    ('输入', re.compile(r'(?:要|需(?:要)?|得)?(?:使用|读取|用到|用|读)(?:什么|哪些)(资料|材料|数据|文件|信息)')),
+    ('输出', re.compile(r'(?:各自|各)?(?:能|会|要)?(?:(?:给出|产出|交付|产生|得到)(?:什么|哪些)(结果|成果|内容|产物)|(?:交付|产出)什么)')),
+)
+
+
+def spoken_field_spans(question, headers, intervals):
+    """Bind spoken input/output predicates only to a unique explicit schema role."""
+    result = list(intervals)
+    for role, pattern in _ROLE_REQUESTS:
+        candidates = [h for h in headers if re.fullmatch(
+            role + r'(?:资料|材料|数据|文件|信息|结果|成果|内容|产物)?', norm(h))]
+        if len(candidates) != 1:
+            continue
+        header = candidates[0]
+        for match in pattern.finditer(question):
+            if match[1] and any(norm(h).endswith(match[1]) for h in headers if h != header):
+                continue
+            a, b = match.span()
+            overlap = [(x,y,h) for x,y,h in result if x < b and y > a]
+            if any(h!=header or x<a or y>b for x,y,h in overlap):
+                continue
+            result = [span for span in result if span not in overlap]
+            result.append((a,b,header))
+    return result
+
+
+def all_value_operation(q, table, intervals, entities, positions):
+    """Require a whole predicate, a named column and an actual literal cell value."""
+    if len(set(entities)) < 2:
+        return None
+    for a,b,h in intervals:
+        start = max((i+1 for i,c in enumerate(q[:a]) if c in ',，;；?？。'),default=0)
+        end = b
+        if not re.fullmatch(r'(?:的)?(?:吗|呢|呀)?[?？。!！]*',q[end:]):
+            continue
+        match = re.fullmatch(r'(?:(?:它们|两者|二者)(?:现在|目前)?)?(?:是不是|是否)?'
+                             r'(?:全都|全|都)(?:处于|属于|为|是)[“"]?([^“”"？?，,]+?)[”"]?',q[start:a])
+        if (not match or h not in table['headers']
+                or not (re.search(r'是不是|是否',match[0]) or '吗' in q[end:])):
+            continue
+        col = table['headers'].index(h)
+        values = {row['values'][col] for row in table['rows'] if norm(row['values'][col])==match[1]}
+        if len(values)!=1:
+            continue
+        return dict(kind='all_equal_to_value',field=h,value=next(iter(values)),
+                    entities=list(dict.fromkeys(entities)),field_span=original_span(positions,a,b),
+                    predicate_span=original_span(positions,start,end)),(start,end)
+    return None
+
+
 def request_fields(question, table, entities, notes):
     """Match original labels or a unique grammatical suffix; consume every ask.
 
@@ -156,6 +208,10 @@ def request_fields(question, table, entities, notes):
                 if any(m.start() < b and m.end() > a for a,b,_ in intervals): continue
                 if form != norm(h) and not re.search(r'(?:什么|哪些|适用|适合|列出|的)$', q[:m.start()]): continue
                 intervals.append((m.start(), m.end(), h))
+    # Rectangular requests have independently named rows before the fields.
+    # Endpoint-specific comparisons still require verbatim column mentions.
+    if entity_spans and not any(a < max(e[1] for e in entity_spans) for a,_,_ in intervals):
+        intervals = spoken_field_spans(q, headers, intervals)
     if not intervals: return None
     for label in missing:
         for m in re.finditer(re.escape(norm(label)),q): intervals.append((m.start(),m.end(),label))
@@ -180,6 +236,11 @@ def request_fields(question, table, entities, notes):
     endpoints=endpoint_projection(original_q,intervals,entity_spans,positions)
     operations=(endpoints['operations'] if endpoints else bind_operations(original_q,intervals,entity_spans,entities,positions))
     if operations is None:return None
+    target = None if endpoints else all_value_operation(original_q,table,intervals,entities,positions)
+    if target:
+        operation,(start,end) = target
+        operations.append(operation)
+        q=q[:start]+' '*(end-start)+q[end:]
     compares={o['field'] for o in operations if o['kind']=='same_field_across_entities'}
     for a,b,h in sorted(intervals):
         if h not in found: found.append(h)
@@ -187,10 +248,16 @@ def request_fields(question, table, entities, notes):
     # Closed question scaffolding only: meaningful residual text forces fallback.
     neutral = (r'没有这一项就说明找不到|不存在就说明找不到|如果没有就说明找不到|'
                r'分别是什么|是什么|需要哪些|读哪些|适合什么|适用什么|目前是什么|'
-               r'是否相同|是否一致|是不是一样|一样吗|相同吗|有何差异|'
+               r'(?:是否|是不是)(?:一样|相同|一致|不同)|一不一样|相不相同|同不同|'
+               r'一样吗|相同吗|(?:有没有|有何|有什么|有)(?:差异|区别)|'
                r'只根据|只按|只看|只读|仅根据|根据|按照|分别|各自|它们|两者|'
                r'现在|目前|什么|哪些|请问|列出|告诉我|需要|比较|对比|'
                r'字段|这些列|它|的|和|与|及|是|吗|并')
+    q = re.sub(r'^(?:麻烦|劳烦|请)?(?:帮我|帮忙)?(?:看一下|看看|查一下|查查|核对一下)'
+               r'(?:哈|呀|吧|呢)?[,，:：]?', '', q)
+    if re.match(r'^看\s*[《【]',question):
+        q = re.sub(r'^看','',q,count=1)
+    q = re.sub(r'[呀呢哈吧嘛啊](?=[?？。!！,，;；]|$)', '', q)
     residual = re.sub(neutral, '', q)
     if re.sub(r'[\W_]+', '', residual): return None
     plan=dict(fields=found, compare=sorted(compares),missing_columns=missing,
@@ -339,6 +406,18 @@ class FieldProjection:
             return self.finish(question,scope,dict(kind='scope_unresolved',refs=[]))
         if scope.strict:
             return self.ocr_request(question, scope)
+        if scope.explicit and not scope.constrained:
+            from . import schema_lookup, schema_pair
+            lookup = schema_lookup.prepare(question,self.notes)
+            if lookup is None:
+                lookup = schema_pair.prepare(question,scope,self.notes,self.ocr)
+            if lookup is not None:
+                return lookup
+        if scope.explicit and not scope.unresolved:
+            from . import tab_list_check
+            checked = tab_list_check.prepare(question,self.notes)
+            if checked is not None:
+                return checked
         result=self.table_request(question,scope)
         if result is None and scope.constrained:
             # Never delegate a forbidden source to an unrestricted legacy path.
@@ -431,6 +510,19 @@ class FieldProjection:
         # not claim a cross-source projection until its relation is proved.
         if scope.unresolved or not scope.pairs or any(f != {'ocr_text'} for f in scope.pairs.values()):
             return self.finish(question,scope,dict(kind='scope_unresolved',refs=[]))
+        if len(scope.pairs)==1:
+            sid = next(iter(scope.pairs))
+            body = self.ocr.get(sid,'')
+            row = ocr_office_rows.match(question,body)
+            if row is not None:
+                ref = evidence(self.notes[sid],'ocr_text',body,[row['header_span'],row['row_span']],'ocr')
+                ref['display_spans'] = [
+                    dict(source_id=sid,parent_note_id=ref['parent_note_id'],tab_name=ref['tab_name'],
+                         field='ocr_text',char_start=a,char_end_exclusive=b,quote=body[a:b],
+                         source_revision=ref['source_revision']) for a,b in row['value_spans']]
+                ref.update(display_evidence='\n'.join(s['quote'] for s in ref['display_spans']),
+                           display_evidence_count=len(ref['display_spans']))
+                return self.finish(question,scope,dict(kind='ocr_office_row',source_id=sid,record=row,refs=[ref]))
         matches=[]
         for sid in scope.pairs:
             body=self.ocr.get(sid,'')

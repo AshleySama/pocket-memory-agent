@@ -8,6 +8,7 @@ original source. This is an independent Python implementation, not a port.
 Never selects evidence, rewrites answers, changes prompts or guesses offsets.
 """
 from pocket_memory.rag.performance import timed, span, metric
+from functools import lru_cache
 import copy
 import hashlib
 import json
@@ -43,12 +44,46 @@ def unchanged_source(source):
     return {k: v for k, v in source.items() if k not in ADDED}
 
 
+def _wrapped_passage(body, evidence):
+    """Locate one whole supplied prose passage, tolerating only whitespace.
+
+    The short lines within the passage need not be unique. The entire passage
+    must map to precisely one contiguous range in this saved note field.
+    """
+    needle = ''.join(evidence.split())
+    if len(needle) < 16:
+        return None
+    plain = ''.join(body.split())
+    start = plain.find(needle)
+    if start < 0 or plain.find(needle, start + 1) >= 0:
+        return None
+    end = start + len(needle)
+    seen = 0
+    for run in re.finditer(r'\S+', body):
+        following = seen + len(run[0])
+        if seen <= start < following:
+            left = run.start() + start - seen
+        if seen < end <= following:
+            right = run.start() + end - seen
+            quote = body[left:right]
+            # A space separating two identifiers or numbers carries meaning.
+            word_space = r'(?<=[A-Za-z0-9_])\s+(?=[A-Za-z0-9_])'
+            if (''.join(re.sub(word_space, '\x00', quote).split()) !=
+                    ''.join(re.sub(word_space, '\x00', evidence).split())):
+                return None
+            return dict(field='content', char_start=left, char_end_exclusive=right,
+                        quote=quote)
+        seen = following
+    return None
+
+
 class EvidenceRegistry:
     def __init__(self, notes, ocr):
         self.notes, self.ocr = notes, ocr
         self.prepared = None
         self.preview_audit = None
         self._body_digests = {}
+        self._wrapped_passage = lru_cache(maxsize=24)(_wrapped_passage)
 
     def body(self, source, field):
         if source.get('source_type', 'note') != 'note':
@@ -67,7 +102,19 @@ class EvidenceRegistry:
                       parent_note_id=note.get('parent_note_id'), tab_name=note.get('tab_name'),
                       title=source.get('title'), kind=source.get('kind'))
         spans, unresolved = [], []
-        for raw in source.get('raw_evidence', []):
+        raw_spans = source.get('raw_evidence') or []
+        if (not raw_spans and source.get('kind') == 'content'
+                and source.get('source_type') == 'note'
+                and source.get('location_verification') == 'unresolved_original_span'
+                and source.get('source_field') in (None, 'content')
+                and not source.get('structured_rows') and not source.get('table_headers')):
+            evidence = source.get('evidence') or ''
+            body = self.body(source, 'content')
+            if body and not re.search(r'<(?:table|tr)\b|\|[^\n]+\|', evidence, re.I):
+                recovered = self._wrapped_passage(body, evidence)
+                if recovered:
+                    raw_spans = [recovered]
+        for raw in raw_spans:
             field = raw.get('field')
             body = self.body(source, field)
             if body is None:

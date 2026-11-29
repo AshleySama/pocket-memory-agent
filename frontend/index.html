@@ -10,9 +10,9 @@ SPDX-License-Identifier: Apache-2.0 -->
     <script id="pocket-startup-guard">
     (() => {
       const failures = new Map(), retries = new WeakMap(), steps = new Set();
-      const retryKey = 'pocket-memory-startup-retry-v1';
+      let scriptsReady = false;
       let pending = true, loaded = false, edited = false, wrote = false, runtimeError = false;
-      let banner, reloading = false;
+      let banner, failedStep = '';
       window.__PM_DESKTOP_READY__ = false;
       const touch = () => { if (pending) edited = true; };
       document.addEventListener('input', touch, true);
@@ -24,7 +24,7 @@ SPDX-License-Identifier: Apache-2.0 -->
         if (pending && !['GET', 'HEAD', 'OPTIONS'].includes(method)) wrote = true;
         return nativeFetch.apply(this, arguments);
       };
-      function show(message) {
+      function show(message, severity = 'alert') {
         if (!document.body) return;
         if (!banner) {
           banner = document.createElement('div');
@@ -39,27 +39,57 @@ SPDX-License-Identifier: Apache-2.0 -->
           };
           banner.append(text, button); document.body.append(banner);
         }
+        banner.setAttribute('role', severity);
         banner.querySelector('[data-startup-message]').textContent = message;
       }
       function finish() {
-        if (!pending || !loaded || failures.size || runtimeError || !steps.has('notes') || !steps.has('drafts')) return;
+        if (!pending || !loaded || !scriptsReady || failures.size || runtimeError || !steps.has('notes') || !steps.has('drafts')) return;
         pending = false; window.__PM_DESKTOP_READY__ = true;
         clearTimeout(watchdog); banner?.remove();
-        try { sessionStorage.removeItem(retryKey); } catch (_) {}
+        // The notes and draft journal are usable; starting model I/O is now safe.
+        void notifyReady();
         document.removeEventListener('input', touch, true);
         document.removeEventListener('beforeinput', touch, true);
         if (window.fetch === wrappedFetch) window.fetch = nativeFetch;
       }
-      function recoverScripts() {
-        if (!pending || !loaded || reloading || ![...failures.values()].includes('SCRIPT')) return;
-        if (!edited && !wrote) {
+      async function notifyReady() {
+        // Delivery is idempotent across tabs. Retry transient connection failures without reloading.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * attempt));
           try {
-            if (!sessionStorage.getItem(retryKey)) {
-              sessionStorage.setItem(retryKey, '1'); reloading = true; location.reload(); return;
-            }
-          } catch (_) { /* Storage unavailable: no automatic reload loop. */ }
+            const response = await nativeFetch.call(window, '/api/startup/ui-ready', {
+              method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+            });
+            if (response.ok || response.status < 500) return;
+          } catch (error) {
+            if (attempt === 2) console.warn('[startup] warmup notification', error);
+          }
         }
-        show('页面组件未加载完整。请重新加载；若仍失败，请保留诊断记录。');
+      }
+      async function loadScripts(urls) {
+        // Retrying a failed dependency after app.js executes leaves a broken page.
+        // Preserve classic script order and only retry network failures, never execution.
+        for (const url of urls) {
+          let delivered = false;
+          for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 250 * attempt));
+            delivered = await new Promise(resolve => {
+              const script = document.createElement('script');
+              const src = new URL(url, location.href);
+              if (attempt) src.searchParams.set('_startup_retry', String(attempt));
+              script.src = src.href;
+              script.onload = () => resolve(true);
+              script.onerror = () => { script.remove(); resolve(false); };
+              document.body.append(script);
+            });
+          }
+          if (!delivered) {
+            failedStep = url.split('?')[0];
+            show('页面组件加载失败（' + failedStep + '）。请重新加载页面。');
+            return;
+          }
+        }
+        scriptsReady = true; finish();
       }
       const wrappedFetch = window.fetch;
       window.addEventListener('error', event => {
@@ -68,12 +98,11 @@ SPDX-License-Identifier: Apache-2.0 -->
         const kind = element?.tagName;
         const isStyle = kind === 'LINK' && element.rel === 'stylesheet';
         const isLogo = kind === 'IMG' && element.classList.contains('app-brand-logo');
-        if (kind === 'SCRIPT' || isStyle || isLogo) {
+        if (isStyle || isLogo) {
           const raw = kind === 'LINK' ? element.href : element.src;
           if (!raw || new URL(raw, location.href).origin !== location.origin) return;
           failures.set(element, kind);
           console.warn('[startup] resource unavailable', new URL(raw, location.href).pathname);
-          if (kind === 'SCRIPT') { recoverScripts(); return; }
           const attempt = (retries.get(element) || 0) + 1;
           if (attempt > 2) { show('部分界面资源未加载完成，请重新加载页面。'); return; }
           retries.set(element, attempt);
@@ -91,17 +120,18 @@ SPDX-License-Identifier: Apache-2.0 -->
       window.addEventListener('load', event => {
         if (failures.delete(event.target)) finish();
       }, true);
-      window.addEventListener('load', () => { loaded = true; recoverScripts(); finish(); });
+      window.addEventListener('load', () => { loaded = true; finish(); });
       const watchdog = setTimeout(() => {
-        if (pending) show('页面加载未完成。可以重新加载页面；若已经输入内容，请先确认已保存。');
+        if (pending && !banner) show('正在打开本地资料。若长时间没有进展，可重新加载页面。', 'status');
       }, 25000);
       window.PocketStartup = {
         get pending() { return pending; },
+        loadScripts,
         step(name, ok) {
           if (ok) { steps.add(name); finish(); }
           else show(name === 'drafts' ? '草稿保护连接失败，请确认服务正常后重新加载页面。' : '笔记加载失败，请重新加载页面。');
         },
-        status: () => ({pending, loaded, edited, wrote, runtimeError, failedResources: [...failures.keys()].map(e => new URL(e.href || e.src, location.href).pathname), steps: [...steps]})
+        status: () => ({pending, loaded, scriptsReady, failedStep, edited, wrote, runtimeError, failedResources: [...failures.keys()].map(e => new URL(e.href || e.src, location.href).pathname), steps: [...steps]})
       };
     })();
     </script>
@@ -396,7 +426,7 @@ SPDX-License-Identifier: Apache-2.0 -->
               <input type="checkbox" id="ai-warmup-on-start" checked>
               <span class="switch-slider"></span>
             </label>
-            <span id="ai-warmup-label" class="inline-muted">启动后后台加载模型，减少首次问答等待</span>
+            <span id="ai-warmup-label" class="inline-muted">笔记和草稿就绪后，后台加载模型</span>
           </div>
 
           <label>本地模型状态</label>
@@ -545,7 +575,7 @@ SPDX-License-Identifier: Apache-2.0 -->
           <div class="onboarding-illust">📝</div>
           <h2>欢迎使用 Pocket Memory</h2>
           <p>你的本地 AI 笔记助手。所有数据存在本机，零云端依赖，零 API 费用。</p>
-          <p class="muted">模型会在启动后后台预热，首次问答通常无需等待完整加载。</p>
+          <p class="muted">笔记和草稿就绪后，模型会在后台预热。</p>
         </div>
         <div class="onboarding-step hidden" data-step="2">
           <div class="onboarding-illust">⌨️</div>
@@ -592,15 +622,19 @@ SPDX-License-Identifier: Apache-2.0 -->
     <p id="ask-source-count" class="muted" role="status"></p>
     <div class="ask-source-actions"><button id="ask-source-cancel" class="ghost" type="button">取消</button><button id="ask-source-apply" type="button" disabled>应用范围</button></div>
   </dialog>
-  <script src="/ask-scope.js?v=20261118-default-all"></script>
-  <script src="/drafts.js?v=20261108"></script>
-  <script src="/draft-ui.js?v=20261119-toolbar"></script>
-  <script src="/import-cache.js?v=20261108"></script>
-  <script src="/imports.js?v=20261117-feedback"></script>
-  <script src="/editor-color-palette.js?v=20261118-office-compact-3"></script>
-  <script src="/app.js?v=20261119-draft-toolbar"></script>
-  <script src="/graph-light.js?v=20261117-graph-140"></script>
-  <script src="/office-tools.js?v=20261111-feedback2"></script>
-  <script src="/app-update.js?v=110-full-package-help"></script>
+  <script>
+    void window.PocketStartup.loadScripts([
+      '/ask-scope.js?v=20261118-default-all',
+      '/drafts.js?v=20261108',
+      '/draft-ui.js?v=20261119-toolbar',
+      '/import-cache.js?v=20261108',
+      '/imports.js?v=20261117-feedback',
+      '/editor-color-palette.js?v=20261118-office-compact-3',
+      '/app.js?v=20261119-draft-toolbar',
+      '/graph-light.js?v=20261117-graph-140',
+      '/office-tools.js?v=20261111-feedback2',
+      '/app-update.js?v=110-full-package-help'
+    ]);
+  </script>
   </body>
 </html>

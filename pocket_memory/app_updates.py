@@ -31,9 +31,10 @@ from pathlib import Path
 
 from pocket_memory.safe_update import (MANIFEST_NAME, SafeUpdater, UpdateError,
     _absolute, _atomic_json, _hash, _no_links, _overlap, _relative, _verify,
-    is_program_path, validate_manifest)
+    is_program_path, validate_manifest, verify_program_source)
 from pocket_memory.version import APP_VERSION
 from pocket_memory import update_failure
+from pocket_memory.update_trace import stage as trace_stage
 from pocket_memory.safe_update import UpdateValidationError
 from pocket_memory.update_component import (WORKER_RELATIVE_PATH, inspect_installed_worker,
                                             recovery_guidance, component_error)
@@ -53,10 +54,6 @@ logger = logging.getLogger(__name__)
 
 class UpdateFeedUnavailable(UpdateError):
     """A transient feed-access failure, distinct from metadata/install validation."""
-
-
-class UpdateRecheckRequired(UpdateError):
-    """A valid offer or user context changed before execution; require a fresh check."""
 
 
 def version_key(value: str) -> tuple:
@@ -371,7 +368,8 @@ def wait_for_worker_ready(worker, ready: Path, token: str, executable: Path, *, 
 
 
 class AppUpdateService:
-    def __init__(self, config, data_dir: Path, *, server_port: int, exit_callback, current_version: str = APP_VERSION):
+    def __init__(self, config, data_dir: Path, *, server_port: int, exit_callback, current_version: str = APP_VERSION,
+                 background_startup_integrity: bool = False):
         self.config = config
         self.data_dir = _absolute(data_dir)
         self.port = int(server_port)
@@ -384,6 +382,8 @@ class AppUpdateService:
         self._lock = threading.RLock()
         self._offer = None
         self._busy = False
+        self._startup_integrity_pending = False
+        self._check_after_integrity = False
         self._phase = 'startup'
         self._failure = None
         self._hold_path = None
@@ -421,9 +421,16 @@ class AppUpdateService:
                         self._state["last_result"] = result
                 except (OSError, ValueError, UpdateError):
                     pass
-            health = self.refresh_installation_integrity()
-            if health['status'] != 'ok':
-                self._pause_failure(update_failure.failure(health['status'], 'startup'))
+            last_state = (self._state.get('last_result') or {}).get('state')
+            if (background_startup_integrity and not self._failure and last_state in {None, 'complete'}
+                    and not any(os.environ.get(key) for key in ('PM_UPDATE_HEALTH_TOKEN', 'PM_UPDATE_DESKTOP_TOKEN',
+                                'PM_UPDATE_DESKTOP_RECEIPT', 'PM_UPDATE_DESKTOP_DATA_DIR'))
+                    and self._refresh_transaction()['state'] in {'no_transaction', 'committed'}):
+                self._startup_integrity_pending = True
+                threading.Thread(target=self._verify_startup_integrity, name='pocket-memory-startup-integrity',
+                                 daemon=True).start()
+                return
+            self._check_startup_files()
             self._refresh_transaction()
             result = self._state.get('last_result') or {}
             if result.get('state') in {'rolled_back', 'not_updated', 'error', 'recovery_required'}:
@@ -435,8 +442,44 @@ class AppUpdateService:
                     self._pause_failure(update_failure.failure('previous_attempt_failed', 'startup'))
             self._apply_failure()
 
+    def _check_startup_files(self) -> None:
+        try:
+            integrity = self.refresh_installation_integrity()
+            if integrity['status'] != 'ok':
+                self._pause_failure(update_failure.failure(integrity['status'], 'startup'))
+        except Exception as exc:
+            logger.exception('启动时读取安装清单失败')
+            self._set(installation_integrity={'status': 'unreadable'})
+            self._pause_failure(update_failure.failure('unreadable', 'startup', exc))
+
+    def _verify_startup_integrity(self) -> None:
+        started = time.perf_counter()
+        self._check_startup_files()
+        verified_at = time.monotonic()
+        with self._lock:
+            self._startup_integrity_pending = False
+            check = self._check_after_integrity and not self._failure
+        logger.info('startup_phase=installation_integrity_finished elapsed_ms=%d',
+                    (time.perf_counter() - started) * 1000)
+        if check:
+            self._check_release(startup_verified_at=verified_at)
+
+    def check_after_startup(self) -> None:
+        with self._lock:
+            if self._startup_integrity_pending:
+                self._check_after_integrity = True
+                return
+            if self._failure:
+                return
+        self.check_async()
+
     def status(self) -> dict:
         with self._lock:
+            if self._startup_integrity_pending:
+                return dict(state='installation_check', current_version=self.current_version,
+                            preview=False, can_update=False, has_update=False,
+                            installation_integrity={'status': 'checking'},
+                            message='正在核验本机安装文件。笔记和草稿可正常使用。')
             if self.install is not None and not self._busy and not self._state.get('shutdown_requested'):
                 self._refresh_transaction()
             self._apply_failure()
@@ -558,15 +601,6 @@ class AppUpdateService:
                     self._state.pop('last_result', None)
                 if self._state.get('transaction_recovery'):
                     self._set(state='error', can_update=False)
-                elif isinstance(exc, UpdateRecheckRequired):
-                    # No execution was requested. Discard the stale offer without
-                    # turning a normal publication/context change into a durable hold.
-                    with self._lock:
-                        self._offer = None
-                        self._state.update(state='error', has_update=False, can_update=False,
-                                           latest_version=None, notes='', package_bytes=None,
-                                           progress=0,
-                                           message='发布信息或资料范围已变化，请重新检查更新。')
                 elif isinstance(exc, UpdateFeedUnavailable):
                     self._set(state='unavailable', can_update=False, message='暂时无法连接发布服务器，尚未完成检查。')
                 else:
@@ -579,6 +613,12 @@ class AppUpdateService:
         return self.status()
 
     def check_async(self) -> dict:
+        return self._check_release()
+
+    def _check_release(self, *, startup_verified_at: float | None = None) -> dict:
+        with self._lock:
+            if self._startup_integrity_pending:
+                return self.status()
         if self._failure:
             self.refresh_installation_integrity()  # Read-only: no retry of blocked work.
             return self.status()
@@ -588,7 +628,15 @@ class AppUpdateService:
             # Local integrity is independent of network/version availability.
             if not self.preview:
                 self._require_settled_transaction()
-                self._require_update_component()
+                # Only the just-completed startup verifier can pass this timestamp.
+                # Reading version metadata grants no permission to offer or install code.
+                with self._lock:
+                    fresh_startup = (startup_verified_at is not None
+                                     and time.monotonic() - startup_verified_at <= 2
+                                     and not self._failure
+                                     and self._state.get('installation_integrity', {}).get('status') == 'ok')
+                if not fresh_startup:
+                    self._require_update_component()
             try:
                 feed = fetch_feed()
             except UpdateFeedUnavailable:
@@ -620,6 +668,8 @@ class AppUpdateService:
 
     def start_update(self) -> dict:
         with self._lock:
+            if self._startup_integrity_pending:
+                raise UpdateError('正在核验本机安装文件，请等待检查结束。')
             self._require_not_paused()
             if self.preview:
                 raise UpdateError("当前运行环境不支持安装更新。")
@@ -642,7 +692,7 @@ class AppUpdateService:
         helper = self._require_update_component()
         feed = fetch_feed()
         if feed != offered or not feed["published"] or version_key(feed["version"]) <= version_key(self.current_version):
-            raise UpdateRecheckRequired("发布信息已变化，请重新检查更新。")
+            raise UpdateError("发布信息已变化，请重新检查更新。")
         work = _absolute(tempfile.mkdtemp(prefix="PocketMemory-update-"))
         if _overlap(work, self.install) or _overlap(work, active_data):
             raise UpdateError("自动更新临时目录与安装或资料目录重叠，已停止。")
@@ -652,7 +702,8 @@ class AppUpdateService:
         archive = work / "program-update.zip"
         self._phase = 'download'
         try:
-            download_package(feed["package"], archive, progress)
+            with trace_stage(work, 'host', 'download'):
+                download_package(feed["package"], archive, progress)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             if isinstance(getattr(exc, 'reason', exc), ssl.SSLError):
                 raise UpdateValidationError('无法验证下载服务器的安全连接。', 'tls_validation_failed') from exc
@@ -660,36 +711,50 @@ class AppUpdateService:
         self._phase = 'verify'
         self._set(state="verifying", message="正在校验程序包和本机模型…")
         source = work / "source"
-        extract_update_archive(archive, source, feed["version"])
-        prepared = SafeUpdater(self.install, protected_data_dirs=[active_data],
-                               config_paths=[config_path]).check(source, read_only=True)
+        self._phase = 'extract'
+        with trace_stage(work, 'host', 'extract'):
+            accepted_manifest = extract_update_archive(archive, source, feed["version"])
+        self._phase = 'preflight'
+        with trace_stage(work, 'host', 'preflight'):
+            prepared = SafeUpdater(self.install, protected_data_dirs=[active_data],
+                                   config_paths=[config_path]).check(source, read_only=True)
         if prepared["previous_transaction"] == "pending_health":
             raise UpdateError("上次程序更新尚未完成健康确认，已停止本次更新。")
         from .embedded_update import stage_executor, clean_worker_environment
         self._phase = 'prepare'
         self._set(state="verifying", message="正在准备并校验更新执行环境…")
-        worker_command, staged_helper = stage_executor(self.install, work)
+        with trace_stage(work, 'host', 'executor_stage'):
+            worker_command, staged_helper = stage_executor(self.install, work)
+        # Preparing an installed runtime may take seconds. Its success says
+        # nothing about the downloaded payload still being complete.
+        self._phase = 'handoff_verify'
+        with trace_stage(work, 'host', 'handoff_verify'):
+            verify_program_source(source, expected_manifest=accepted_manifest)
         token = secrets.token_hex(32)
         if (self.data_dir != active_data or self.config.path != config_path
                 or getattr(self.config, "data_dir", None) != configured_data):
-            raise UpdateRecheckRequired("资料库或配置在下载期间发生变化，已停止更新；请重新检查。")
+            raise UpdateError("资料库或配置在下载期间发生变化，已停止更新；请重新检查。")
         request = {"schema_version": 1, "install_dir": str(self.install), "data_dir": str(active_data),
                    "config_path": str(_absolute(config_path)), "source_dir": str(source),
                    "target_version": feed["version"], "parent_pid": os.getpid(),
                    "launcher_pid": os.getppid(), "port": self.port, "health_token": token,
                    "local_app_data": os.environ.get("LOCALAPPDATA"), "debug": "--debug" in sys.argv}
         request_path = work / "request.json"
-        _atomic_json(request_path, request)
+        self._phase = 'worker_launch'
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        with (work / "worker.log").open("ab") as log:
-            worker = subprocess.Popen([*worker_command, "--request", str(request_path)],
-                                      cwd=str(staged_helper.parent), stdout=log, stderr=subprocess.STDOUT,
-                                      env=clean_worker_environment(),
-                                      creationflags=creationflags, close_fds=True)
+        with trace_stage(work, 'host', 'worker_launch'):
+            _atomic_json(request_path, request)
+            with (work / "worker.log").open("ab") as log:
+                worker = subprocess.Popen([*worker_command, "--request", str(request_path)],
+                                          cwd=str(staged_helper.parent), stdout=log, stderr=subprocess.STDOUT,
+                                          env=clean_worker_environment(),
+                                          creationflags=creationflags, close_fds=True)
         try:
             self._phase = 'handshake'
-            wait_for_worker_ready(worker, work / "ready.json", token, staged_helper)
-            _atomic_json(work / "go.json", {"token": token})
+            with trace_stage(work, 'host', 'worker_ready'):
+                wait_for_worker_ready(worker, work / "ready.json", token, staged_helper)
+            with trace_stage(work, 'host', 'go'):
+                _atomic_json(work / "go.json", {"token": token})
         except Exception:
             # No shutdown has been requested. Stop only the process we started;
             # a onefile child also has its own bounded, no-go cancellation.

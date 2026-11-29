@@ -177,6 +177,17 @@ def focused_matches(claim, candidates):
     matches = [s for s in candidates if literal_focus(claim,s['quote'])]
     if matches:
         return matches, 'literal'
+    # A leading deontic verb can differ while its complete predicate is
+    # copied verbatim. This only highlights within the already cited block,
+    # preserving the whole original sentence and its expressed scope.
+    duty = re.fullmatch(r'(?:需要|必须|须)([^，,；;。！？!?]{8,})', claim.strip())
+    if duty:
+        ending = re.compile(r'(?:^|[，,])\s*(?:需要|必须|须)' + re.escape(duty[1]) + r'[。！]?\s*$')
+        hits = {(s.get('source_id'), s.get('field'), s['char_start'], s['char_end_exclusive']): s
+                for s in candidates if ending.search(s['quote'])
+                and not re.search(r'除非|是否|不必|未必|如果|假如|据称|认为', s['quote'])}
+        if len(hits) == 1:
+            return list(hits.values()), 'aligned'
     # Equivalent registry members may repeat the same physical span. Dedup by
     # identity before ambiguity detection, never by quote across locations.
     hits = {(s.get('source_id'),s.get('field'),s['char_start'],s['char_end_exclusive']):s
@@ -322,8 +333,9 @@ def presentation(source, answer, *, direct=False, store=None):
     # navigation range is structural, not a guess about paraphrased wording.
     # Validate every member against the live revision AND the cited registry;
     # never upgrade unrelated retrieval hits or OCR into answer support.
-    requested = source.get('requested_list_spans') or []
-    if body is not None and len(requested) >= 2:
+    field_rules = source.get('original_field_rule_spans') or []
+    requested = source.get('requested_list_spans') or field_rules
+    if body is not None and (len(requested) >= 2 or field_rules):
         verified = [span for member in source.get('citation_members', [])
                     if member.get('verification') == 'exact_saved_original'
                     and member.get('source_id') == source.get('source_id')
@@ -349,6 +361,14 @@ def presentation(source, answer, *, direct=False, store=None):
             return base
     for claim in claims:
         matches, method = focused_matches(claim, candidates)
+        if not matches and str(source.get('node_id','')).startswith('closed-list:'):
+            # The full short note is cited. Re-derive the location from the
+            # actual cited claim and current registry, never the preview focus.
+            from .retained.closed_list_context import same_field_list
+            hits = {(s['char_start'],s['char_end_exclusive']):s for s in candidates
+                    if same_field_list(claim,s['quote'])}
+            if len(hits)==1:
+                matches, method = list(hits.values()), 'aligned'
         if matches:
             methods[method] += 1
         matched += bool(matches)

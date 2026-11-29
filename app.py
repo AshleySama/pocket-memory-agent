@@ -29,6 +29,7 @@ from pathlib import Path
 
 from pocket_memory.config import AppConfig, app_directory
 from pocket_memory.daemon import (
+    is_loopback_host,
     clear_lock,
     detect_running_server,
     find_free_port,
@@ -37,8 +38,6 @@ from pocket_memory.daemon import (
     server_status,
     wait_for_server_ready,
 )
-from pocket_memory.server import PocketMemoryServer, is_loopback_host
-from pocket_memory.storage import NoteStore
 from pocket_memory.directory_picker import choose_directory
 from pocket_memory.desktop_directory import DesktopDirectoryApi
 from pocket_memory.desktop_runtime import ensure_native_runtime_config
@@ -109,6 +108,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--browser", action="store_true", help="直接使用系统浏览器打开本地界面")
     parser.add_argument("--debug", action="store_true", help="开启 DevTools（F12）和页面刷新（Ctrl+R）")
     parser.add_argument("--server-only", action="store_true", help="仅启动 server 守护进程（不打开窗口）")
+    parser.add_argument("--warm-after-ui", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--quit", action="store_true", help="退出正在运行的后台 server")
     parser.add_argument("--restart", action="store_true", help="停掉旧 server 再启动新 server（开发改代码后用）")
     return parser.parse_args()
@@ -123,7 +123,7 @@ def selected_data_dir(args, config: AppConfig) -> Path | None:
     return app_directory() / 'data-beta' if args.beta else None
 
 
-def run_server_only(config: AppConfig, data_dir: Path, host: str, port: int) -> int:
+def run_server_only(config: AppConfig, data_dir: Path, host: str, port: int, *, warm_after_ui: bool = False) -> int:
     """仅运行 server（作为守护子进程被启动）。模型常驻，直到收到 shutdown 请求。"""
     if not is_loopback_host(host):
         print("安全限制：Pocket Memory 仅允许监听 127.0.0.1、::1 或 localhost。")
@@ -132,6 +132,11 @@ def run_server_only(config: AppConfig, data_dir: Path, host: str, port: int) -> 
         from pocket_memory.update_probe import run_probe
         return run_probe(config, data_dir, resource_path('frontend'), host, port)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
+    started = time.perf_counter()
+    logger.info("startup_phase=service_import_begin")
+    from pocket_memory.server import PocketMemoryServer
+    from pocket_memory.storage import NoteStore
+    imported = time.perf_counter()
     store = NoteStore(data_dir)
     welcome_image = resource_path("frontend/PocketMemory_welcome.jpg")
     if not os.environ.get('PM_UPDATE_HEALTH_TOKEN'):
@@ -139,7 +144,11 @@ def run_server_only(config: AppConfig, data_dir: Path, host: str, port: int) -> 
             store.ensure_welcome_note(welcome_image)
         except Exception:
             logger.exception("创建欢迎笔记失败")
-    server = PocketMemoryServer((host, port), store, config, choose_directory)
+    library_ready = time.perf_counter()
+    server = PocketMemoryServer((host, port), store, config, choose_directory, warm_after_ui=warm_after_ui)
+    logger.info("startup_phase=http_ready service_import_ms=%d library_ms=%d server_init_ms=%d",
+                (imported - started) * 1000, (library_ready - imported) * 1000,
+                (time.perf_counter() - library_ready) * 1000)
     logger.info("Pocket Memory server (daemon) running at http://%s:%s", host, server.server_port)
     try:
         server.serve_forever()
@@ -178,7 +187,7 @@ def quit_running_server(data_dir: Path) -> int:
     return 1
 
 
-def spawn_server_process(data_dir: Path, host: str, port: int, debug: bool) -> subprocess.Popen:
+def spawn_server_process(data_dir: Path, host: str, port: int, debug: bool, *, warm_after_ui: bool = False) -> subprocess.Popen:
     """启动 server 子进程。子进程独立运行，主进程退出后继续。"""
     # 打包后 sys.executable 是 PocketMemory.exe 自身，直接用 --server-only 重新执行即可；
     # 开发模式下 sys.executable 是 python.exe，需附带 app.py 脚本路径
@@ -195,6 +204,8 @@ def spawn_server_process(data_dir: Path, host: str, port: int, debug: bool) -> s
                "--data-dir", str(data_dir), "--host", host, "--port", str(port)]
     if debug:
         cmd.append("--debug")
+    if warm_after_ui:
+        cmd.append("--warm-after-ui")
     # Windows 下用 CREATE_NEW_PROCESS_GROUP 让子进程独立于父进程
     # CREATE_NO_WINDOW(0x08000000) 避免弹出黑色控制台窗口
     creationflags = 0
@@ -535,7 +546,7 @@ def main() -> int:
 
     # --server-only：作为守护子进程运行
     if args.server_only:
-        return run_server_only(config, data_dir, args.host, args.port)
+        return run_server_only(config, data_dir, args.host, args.port, warm_after_ui=args.warm_after_ui)
 
     from pocket_memory.legacy_update_handoff import yield_to_supervisor
     if yield_to_supervisor(config, data_dir, args):
@@ -568,11 +579,10 @@ def main() -> int:
     # 无 server 运行：启动 server 子进程
     port = find_free_port(args.host, args.port)
     logger.info("启动后台 server 子进程: %s:%s", args.host, port)
-    proc = spawn_server_process(data_dir, args.host, port, args.debug)
+    proc = spawn_server_process(data_dir, args.host, port, args.debug, warm_after_ui=not args.no_browser)
     url = f"http://{args.host}:{port}"
 
-    # 等待 server 就绪（模型加载可能需要数十秒）
-    print(f"正在启动 Pocket Memory 后台服务（首次加载模型可能需要 30-60 秒）...")
+    print("正在启动 Pocket Memory 本地服务…")
     log_path = data_dir / "logs" / f"server-{time.strftime('%Y%m%d')}.log"
     print(f"日志: {log_path}")
     if not wait_for_server_ready(url, timeout=120):

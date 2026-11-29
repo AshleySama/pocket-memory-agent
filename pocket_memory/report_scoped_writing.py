@@ -1,9 +1,7 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Draft from the checked source selection; bind paragraphs to immutable excerpts."""
 import re
 import time
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 from . import report_adaptive as writer
 from . import report_brief
 

@@ -30,6 +30,7 @@ from urllib.error import URLError
 from pocket_memory.version import APP_VERSION, UPDATE_CHECK_URL
 
 from pocket_memory.config import AppConfig
+from pocket_memory.daemon import is_loopback_host
 from pocket_memory.documents import DocumentImportService
 from pocket_memory.embedding import EmbeddingService
 from pocket_memory.intelligence import IntelligenceService, resolve_model_path, writable_models_path
@@ -51,17 +52,14 @@ logger = logging.getLogger(__name__)
 MAX_JSON_BODY = 16 * 1024 * 1024  # 16MB 上限，防止异常大 body 吃满内存
 
 
-def is_loopback_host(host: str) -> bool:
-    """Only loopback addresses are safe for a personal, unauthenticated note server."""
-    return host.strip().lower() in {"127.0.0.1", "::1", "localhost"}
-
-
 class _SilentAbort(Exception):
     """_read_json 已自行响应，调用方应静默中止。"""
 
 
 class PocketMemoryServer(ThreadingHTTPServer):
     # A stalled browser request must never prevent the local daemon from exiting.
+    # A cold WebView loads styles, scripts and icons while the launcher polls.
+    request_queue_size = 64
     daemon_threads = True
     block_on_close = False
 
@@ -75,6 +73,7 @@ class PocketMemoryServer(ThreadingHTTPServer):
         embedding_service: EmbeddingService | None = None,
         intelligence_service: IntelligenceService | None = None,
         model_download_service: ModelDownloadService | None = None,
+        *, warm_after_ui: bool = False,
     ):
         if not is_loopback_host(server_address[0]):
             raise ValueError("Pocket Memory 仅允许监听本机回环地址")
@@ -117,23 +116,46 @@ class PocketMemoryServer(ThreadingHTTPServer):
         self._shutdown_requested = False  # 标记是否收到 shutdown 请求
         super().__init__(server_address, PocketMemoryHandler)
         from pocket_memory.app_updates import AppUpdateService
+        self._update_startup_proof = None
+        if os.environ.get('PM_UPDATE_HEALTH_TOKEN') or os.environ.get('PM_UPDATE_DESKTOP_TOKEN'):
+            from pocket_memory.startup_health import StartupHealthProof
+            self._update_startup_proof = StartupHealthProof()
+        integrity_started = time.perf_counter()
         self.app_updates = AppUpdateService(config, store.data_dir,
-            server_port=self.server_port, exit_callback=self._exit_for_update)
+            server_port=self.server_port, exit_callback=self._exit_for_update,
+            background_startup_integrity=warm_after_ui and self._update_startup_proof is None)
+        logger.info('startup_phase=update_service_ready elapsed_ms=%d',
+                    (time.perf_counter() - integrity_started) * 1000)
+        if self._update_startup_proof is not None:
+            self._update_startup_proof.seal(self.app_updates.status().get(
+                'installation_integrity', {'status': 'not_applicable'}))
         self._update_health_ready = False
         # 写入 lock 文件，供守护进程探测
         from pocket_memory.daemon import write_lock
         write_lock(store.data_dir, os.getpid(), server_address[0], self.server_port)
         logger.info("server 已启动，lock 写入 %s", store.data_dir / ".pocket-memory.lock")
+        self._ai_waiting_for_ui = warm_after_ui and not os.environ.get('PM_UPDATE_HEALTH_TOKEN')
         if not os.environ.get('PM_UPDATE_HEALTH_TOKEN'):
             self.document_service.recover()
             self.embedding_service.rebuild()
-            if self.config.ai_warmup_on_start:
-                self.intelligence_service.warm_up()
-            self.intelligence_service.recover()
+            if not self._ai_waiting_for_ui:
+                self._start_ai_tasks()
             # Version metadata only; source previews check on an explicit click.
             if getattr(__import__('sys'), 'frozen', False):
-                self.app_updates.check_async()
+                self.app_updates.check_after_startup()
         self._update_health_ready = True
+
+    def _start_ai_tasks(self) -> None:
+        if self.config.ai_warmup_on_start:
+            self.intelligence_service.warm_up()
+        self.intelligence_service.recover()
+
+    def first_page_ready(self) -> None:
+        # POST handlers hold operation_lock, including concurrent windows and shutdown.
+        if self._ai_waiting_for_ui:
+            self._ai_waiting_for_ui = False
+            logger.info('startup_phase=page_ready scheduling_ai=true')
+            self._start_ai_tasks()
 
     def _exit_for_update(self):
         # Give every launcher time to see restarting and close its own window.
@@ -504,7 +526,8 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
             if not expected or not secrets.compare_digest(expected, actual):
                 self._json({'error': '无效的启动检查'}, HTTPStatus.FORBIDDEN)
                 return
-            integrity = self.server.app_updates.refresh_installation_integrity()
+            proof = getattr(self.server, '_update_startup_proof', None)
+            integrity = proof.status() if proof is not None else self.server.app_updates.refresh_installation_integrity()
             self._json({'ok': self.server._update_health_ready and integrity['status'] in {'ok', 'not_applicable'},
                         'installation_integrity': integrity,
                         'token': expected, 'app_version': APP_VERSION, 'pid': os.getpid(),
@@ -677,6 +700,12 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
         if self._retired_table_analysis(parsed.path):
             return
         if not self._validate_note_library_write(parsed.path):
+            return
+        if parsed.path == '/api/startup/ui-ready':
+            self._validate_local_cancellation()
+            self._read_json()
+            self.server.first_page_ready()
+            self._json({'ok': True})
             return
         if parsed.path == '/api/drafts':
             self._handle_drafts('POST')

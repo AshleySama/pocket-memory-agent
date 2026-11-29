@@ -177,6 +177,11 @@ class LiveRagPipeline:
         started = time.perf_counter()
         prepare_direct = getattr(candidate, 'prepare_direct', None)
         prepared = prepare_direct(question) if callable(prepare_direct) else None
+        if prepared is None and callable(prepare_direct) and hasattr(candidate, 'bridge'):
+            from .retained.title_reading import whole_title
+            prepared = whole_title(question, candidate)
+            if prepared is not None:
+                candidate.bound_prepared = (question, prepared)
         if prepared is None:
             # Deterministic records do not need GGUF weights. Keep the existing
             # availability error and session ownership for model-backed work.
@@ -185,6 +190,8 @@ class LiveRagPipeline:
             session = getattr(self.native, 'session', None)
             with session() if callable(session) else nullcontext():
                 prepared = candidate.stage(question)
+                from .retained.deadline_binding import guide_ambiguous_action
+                guide_ambiguous_action(question, prepared, candidate)
         sources = candidate.evidence_registry.stage(prepared)
         self._check_scope_sources(sources)
         self.local.question, self.local.prepared = question, prepared
@@ -225,7 +232,14 @@ class LiveRagPipeline:
         else:
             session = getattr(self.native, 'session', None)
             with session() if callable(session) else nullcontext():
-                response = self._candidate.ask(question)
+                if 'deadline_selection' in self.local.prepared:
+                    from .retained.deadline_binding import selected_answer
+                    prepared = self._candidate.prepare(question)
+                    response = self._candidate.evidence_registry.finish(selected_answer(prepared, self.native))
+                else:
+                    response = self._candidate.ask(question)
+            from .retained.deadline_binding import restore
+            response = restore(question, response, getattr(self._candidate, 'notes', {}))
         if self.local.revision != self.store.source_revision():
             response = {'answer': '资料在回答期间发生了更新，请重新提问以使用最新内容。', 'sources': []}
             self.invalidate('changed_during_answer')
@@ -261,7 +275,9 @@ class LiveRagPipeline:
         if answer != response['answer']:
             raise RuntimeError('The retained answer was modified outside its contract')
         from .citation_display import presentation
-        direct = self.local.prepared.get('direct_record_response') is not None
+        # Both routes already carry validated literal ranges for navigation.
+        direct = (self.local.prepared.get('direct_record_response') is not None
+                  or 'paired_catalog' in self.local.prepared or 'register_catalog' in self.local.prepared)
         output = []
         for source in response.get('sources', []):
             public = public_source(source, self.store)

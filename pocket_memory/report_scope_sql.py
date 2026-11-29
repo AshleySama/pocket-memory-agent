@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Read-only structured-scope compiler. No record IDs or business word lists.
 
 Borrowed architecture: schema-grounded text-to-SQL (LlamaIndex) and an
@@ -7,7 +5,7 @@ allow-listed SQLite authorizer. This module never opens the user's database.
 """
 import json,re,sqlite3
 from . import report_scope_fields as fields,report_adaptive as a
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 PROTOCOL='scope-readonly-sql-v1'
 MAX_TOKENS=768
 

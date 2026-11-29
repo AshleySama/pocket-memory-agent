@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Source-grounded, completely consumed scope requests. No model or entity list.
 
 Only explicit table row labels and unambiguous labelled-field predicates use
@@ -9,7 +7,7 @@ source spans are immutable; selection is performed before chapter compilation.
 from __future__ import annotations
 import copy,re
 from . import report_compiled as c, report_scope_fields as fields, report_adaptive as a
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 PROTOCOL='exact-row-and-field-scope-v1'
 _MISSING={'未提供','未填写','未填','未录入','未设置','空白','为空','空','无记录','未记录','待填写'}
 

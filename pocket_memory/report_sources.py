@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Paginated local report-source discovery; no model and no implicit selection.
 
 Reuse the library's SQLite identities and multi-tab ownership. Only the current
@@ -7,7 +5,7 @@ page's excerpts leave the store, never the complete library body in the browser.
 """
 import re
 from .report_sections import readable
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 
 def _excerpt(text, terms):
     text=re.sub(r'\s+', ' ', readable(text or ''))

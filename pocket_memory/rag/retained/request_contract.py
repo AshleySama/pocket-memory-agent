@@ -11,6 +11,7 @@ import unicodedata
 
 ORIGINAL_REQUEST_VERSION = 'original-label-request-v1'
 LABEL_CONNECTORS = ('以及', '和', '与', '及', '、')
+COMPARISON = re.compile(r'一不一样|相不相同|同不同|一样|相同|一致|差异|不同|区别')
 
 
 def original_label_request(question, labels, notes):
@@ -135,7 +136,7 @@ def endpoint_projection(q, fields, entities, positions):
                           field_span=original_span(positions,a,b),start=a,end=b))
         previous=b
     operations=[]
-    for m in re.finditer(r'一样|相同|一致|差异',q):
+    for m in COMPARISON.finditer(q):
         left=max((i for i,c in enumerate(q[:m.start()]) if c in ',，;；?？。'),default=-1)+1
         cells=[v for v in bound if left<=v['start'] and v['end']<=m.start()]
         if len(cells)!=2 or cells[0]['entity']==cells[1]['entity']:return None
@@ -170,7 +171,7 @@ def bind_operations(q, field_spans, entity_spans, entities, positions):
         if min(a for a,b,h in field_spans) < max(a for a,b,n in entity_spans):
             return None
     operations=[]
-    for m in re.finditer(r'一样|相同|一致|差异',q):
+    for m in COMPARISON.finditer(q):
         left=max((i for i,c in enumerate(q[:m.start()]) if c in ',，;；?？。'),default=-1)+1
         operands=[(a,b,h) for a,b,h in field_spans if left<=a and b<=m.start()]
         if not operands or len(set(entities))<2:return None

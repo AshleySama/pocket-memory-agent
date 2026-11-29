@@ -1,5 +1,3 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Literal scope compiler + constrained local entailment, no entity dictionary.
 
 The compiler owns operators and original spans. The model owns only semantic
@@ -8,7 +6,7 @@ judgments against one complete source unit. Neither layer rewrites report facts.
 from __future__ import annotations
 import copy,json,math,re,time,os
 from . import report_adaptive as a, report_compiled as c, report_scope_fields as fields, report_scope_semantic as semantic, report_scope_sql as sql, report_scope_exact as exact
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 PROTOCOL='source-structured-scope-filter-v15'
 MARGIN=96
 MAX_BATCHES=48

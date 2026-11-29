@@ -24,11 +24,11 @@ from llama_index.core.schema import NodeWithScore
 from llama_index.retrievers.bm25 import BM25Retriever
 from llama_cpp import llama_chat_format
 from .citation_guard import apply_guard
+from .answer_instructions import render_context
 
 CONTEXT = 3072
 OUTPUT = 512
 MARGIN = 128
-
 
 def compact(text):
     return ''.join(c for c in text if not c.isspace())
@@ -325,7 +325,6 @@ class Contract:
         return len(self.owner.engine._llm.tokenize(rendered.prompt.encode(), add_bos=not rendered.added_special, special=True))
 
     def messages(self, question, packed):
-        # Kept byte-for-byte from the retained round-2 answer protocol.
         system = (
             '你是本地资料问答助手。只依据提供的参考资料回答，不使用常识补齐缺失事实。'
             '逐一回答问题要求的字段、阶段、步骤或条件，保持原文的对象、次序、数字和命令。'
@@ -339,7 +338,7 @@ class Contract:
             '方括号编号只能指参考资料块，表格行号、编号列和步骤号都不是引用编号。'
             '请在对应事实的句末直接引用，不在末尾另列“支持资料编号”。'
             '需澄清或未找到答案时，说明具体缺失的信息即可；不要为信息不存在列出一串引用，也不要重复拒答。')
-        context = '\n\n'.join(p['prompt_block'] for p in packed)
+        context, system = render_context(question, packed, system)
         return [dict(role='system',content=system),dict(role='user',content=f'参考资料：\n{context or "（未匹配到指定资料）"}\n\n问题：{question}')]
 
     @timed('pack.contract')

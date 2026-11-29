@@ -1,12 +1,10 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Conservative filters over explicit record fields, with exact provenance.
 
 No business entity or expected answer vocabulary. Free prose and conflicting
 fields stay with the semantic judge. A field in one record never binds another.
 """
 import re
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 def extract(groups, blocks):
     by_id={b['id']:b for b in blocks}; records={}
     for group in groups:

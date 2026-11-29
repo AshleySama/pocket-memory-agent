@@ -1,10 +1,8 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
 """Read an already structured source as a report, without inventing a topic."""
 from html import escape
 import re
 from .report_source_markup import format_outside_code, render_body, render_inline
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 
 def inline(text):
     return render_inline(text)

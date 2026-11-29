@@ -1,9 +1,6 @@
-# Copyright 2026 AshleySama
-# SPDX-License-Identifier: Apache-2.0
-
 """Failure facts and an allowlisted diagnostic. Never repairs or executes files."""
 from __future__ import annotations
-
+# Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0
 from .safe_update import UpdateError
 
 REASONS = {
@@ -22,7 +19,8 @@ REASONS = {
     'update_failed': '本次更新处理失败，原因仍需核对。',
     'previous_attempt_failed': '上次更新记录显示未完成，需先核对失败或回滚结果。',
 }
-STAGES = {'startup', 'check', 'download', 'verify', 'prepare', 'handshake'}
+STAGES = {'startup', 'check', 'download', 'verify', 'prepare', 'handshake',
+          'extract', 'preflight', 'handoff_verify', 'worker_launch'}
 STEPS = [
     '本次自动更新已暂停；可继续使用笔记，先保存编辑并保留原安装、资料、模型及更新备份。',
     '导出下方的最小诊断供开发者核对。诊断只含更新状态，不含笔记、用户名、安装路径或令牌。',

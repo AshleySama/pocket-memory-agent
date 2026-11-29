@@ -38,6 +38,11 @@ READY_PROBE_INTERVAL = 0.5
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
+def is_loopback_host(host: str) -> bool:
+    """Only loopback addresses are safe for a personal, unauthenticated note server."""
+    return host.strip().lower() in LOOPBACK_HOSTS
+
+
 def get_lock_path(data_dir: Path) -> Path:
     return Path(data_dir) / LOCK_FILENAME
 

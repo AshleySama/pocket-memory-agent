@@ -402,6 +402,32 @@ def running_install_processes(install: Path) -> list[int]:
     return matches
 
 
+def verify_program_source(source, *, expected_manifest=None):
+    """Revalidate staged program bytes without rehashing the user's models.
+
+    The accepted archive manifest may be supplied to bind a later handoff check
+    to the original snapshot. A changed manifest is not a new authorization.
+    """
+    source = _absolute(source)
+    manifest = validate_manifest(_read_json(source / MANIFEST_NAME))
+    if expected_manifest is not None and manifest != expected_manifest:
+        raise UpdateValidationError('更新清单在准备期间发生变化，已停止交接。', 'integrity_mismatch')
+    inventory = _inventory(source / 'payload')
+    expected = {entry['path'] for entry in manifest['files']}
+    if set(inventory) != expected:
+        missing, extra = sorted(expected - set(inventory)), sorted(set(inventory) - expected)
+        def brief(paths):
+            return ', '.join(paths[:6]) + (f'（共{len(paths)}项）' if len(paths) > 6 else '')
+        detail = ('缺少：' + brief(missing) if missing else '')
+        if extra:
+            detail += ('；' if detail else '') + '多出：' + brief(extra)
+        raise UpdateValidationError('更新文件与清单不一致。' + detail + '。本次已停止，原程序未替换。', 'inventory_mismatch')
+    for entry in manifest['files']:
+        _verify(inventory[entry['path']], entry)
+    _verify_components(source / 'payload', manifest)
+    return manifest
+
+
 class SafeUpdater:
     def __init__(self, install_dir, protected_data_dirs=(), config_paths=()):
         self.install = _absolute(install_dir)
@@ -612,20 +638,7 @@ class SafeUpdater:
             raise UpdateError("The unpacked update source must be outside the installation")
         if not read_only:
             self._require_external_helper()
-        manifest = validate_manifest(_read_json(source / MANIFEST_NAME))
-        inventory = _inventory(source / "payload")
-        expected = {entry["path"] for entry in manifest["files"]}
-        if set(inventory) != expected:
-            missing, extra = sorted(expected - set(inventory)), sorted(set(inventory) - expected)
-            def brief(paths):
-                return ', '.join(paths[:6]) + (f'（共{len(paths)}项）' if len(paths) > 6 else '')
-            detail = ('缺少：' + brief(missing) if missing else '')
-            if extra:
-                detail += ('；' if detail else '') + '多出：' + brief(extra)
-            raise UpdateValidationError('更新文件与清单不一致。' + detail + '。本次已停止，原程序未替换。', 'inventory_mismatch')
-        for entry in manifest["files"]:
-            _verify(inventory[entry["path"]], entry)
-        _verify_components(source / 'payload', manifest)
+        manifest = verify_program_source(source)
         schema = self._schema()
         compat = manifest["data_compat"]
         if schema not in compat["accepted_schema_ids"] or compat["target_schema_id"] != schema:

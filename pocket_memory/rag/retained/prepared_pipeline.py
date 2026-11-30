@@ -1,11 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Prepared execution of the pinned v19 protocol; no second retrieval.
-
-The execution body is preserved from v19 ask, except that preparation is
-supplied explicitly. No model routing, prompt rule or finalizer is changed.
-"""
+"""Answer a question using its prepared retrieval result and source registry."""
 from pocket_memory.rag.performance import completion
 from . import public_candidate as pinned
 from . import context_contract as contract_module

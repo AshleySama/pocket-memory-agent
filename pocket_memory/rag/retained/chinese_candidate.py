@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Isolated table contract, with the prior interface evidence path untouched."""
+"""Handle table questions and preserve the source locations of the selected cells."""
 from pocket_memory.rag.performance import completion
 import json
 import re

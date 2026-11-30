@@ -38,7 +38,7 @@ class AppConfig:
     ai_auto_apply: bool = True  # True=自动应用 AI 建议, False=仅整理不自动应用
     ai_warmup_on_start: bool = True  # 启动后后台预热模型，降低首个问答的等待
     llm_model_path: str | None = None  # 选中的 LLM 模型相对路径（相对 models/），None=默认
-    rag_backend: str = "retained"  # Development baseline; "legacy" is an explicit rollback.
+    rag_backend: str = "retained"  # Use "legacy" to select the previous backend.
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppConfig":

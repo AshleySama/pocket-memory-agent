@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Source-preserving representation and one citation registry. No gold/routing."""
+"""Represent original evidence and its citation registry."""
 import copy,re,hashlib,json
 from .citation_guard import apply_guard
 
@@ -21,7 +21,7 @@ def assemble(sources):
     for old in sources:
         s=copy.deepcopy(old);record=table_record(s)
         # A source's title/kind are existing structural metadata, not inferred
-        # business meaning. Never label a passage as the answer to a gold slot.
+        # business meaning. Field names come from the source.
         kind='表格原始列值' if record is not None else ('OCR原文' if s.get('source_field')=='ocr_text' or s.get('kind')=='ocr' else '正文原文')
         rendered='\n'.join(h+'：'+v for h,v in record) if record is not None else s['evidence']
         heading=f'[{s["index"]}] {s["title"]} · {s.get("location", "保存来源")}\n{kind}：\n'

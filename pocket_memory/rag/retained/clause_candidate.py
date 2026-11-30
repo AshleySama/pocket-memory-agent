@@ -1,10 +1,8 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Review candidate: v4 generation and preserved exact fixes are unchanged.
-
-Unit proposals remain shadow-only until their efficacy/safety gate passes.
-"""
+"""Bind list items, individual sentences and ratios to source passages.
+Record the clause attribution analysis in the response trace."""
 from . import coverage_candidate as v4
 from .clause_attribution import reconcile
 from .citation_guard import apply_guard

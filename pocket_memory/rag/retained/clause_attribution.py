@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Isolated, zero-generation citation analysis; no corpus or gold access.
+"""Check citation attribution against the passages supplied with the response.
 
 Text overlap is a discovery hint, never entailment. Proposal generation and
 application are separate; fragment additions, deletions and footer stripping

@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Source-preserving ordinary RAG adapter. No evaluation labels enter runtime.
+"""Prepare ordinary RAG requests using passages from the original sources.
 
 Existing vectors and upstream BM25/RRF rank the same original anchors. Verified
 source headings enrich lexical retrieval, then original sentence spans replace
@@ -264,7 +264,7 @@ class Contract:
                 article=original.article(start)
                 key=(unit['source_key'],unit.get('kind'),article)
                 # Parent text must belong to the same explicit article. It is
-                # already a verified span, never inferred from query or gold.
+                # already a verified span from the source.
                 spans=[s for s in unit['raw_evidence'][:-1] if original.article(s['char_start'])==article and s['char_end_exclusive']<=start]
                 spans.append(original.raw(start,end))
                 if key not in groups:

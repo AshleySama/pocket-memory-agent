@@ -1,12 +1,8 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Isolated standard retrieval adapter; the frozen gold never enters runtime.
-
-Composition keeps the retained schema/table engines intact. General evidence is
-retrieved by LlamaIndex Vector/BM25/RRF then expanded by its metadata postprocessor.
-Only source structure, scope and budget are application-specific.
-"""
+"""Retrieve evidence with LlamaIndex vector search and BM25. Reciprocal rank
+fusion combines candidates before scoped passages are expanded."""
 from pocket_memory.rag.performance import completion
 from pocket_memory.rag.performance import timed, span, metric
 from pocket_memory.rag.performance import span as performance_span
@@ -274,7 +270,7 @@ class Candidate:
         if any(not s['matched_sources'] for s in scope):
             return dict(route='retained',sources=[],scope=scope,retrieved=retrieved)
         # Explicit source scopes are hard boundaries. Unscoped requests search
-        # all sources; no selection based on gold IDs, expected facts or keywords.
+        # all available sources.
         keys=scoped or {n.metadata['source_key'] for n in self.nodes}
         if not scoped and direct and not direct.get('blocked') and relational:
             keys={f'note:{s["source_id"]}' for s in direct['selected']}

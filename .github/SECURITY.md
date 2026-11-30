@@ -2,7 +2,7 @@
 
 ## Supported branch
 
-Security fixes are made against the default branch while the project remains in Beta.
+Report security issues against the current release or the default branch. Include the version or commit you tested.
 
 ## Reporting a vulnerability
 

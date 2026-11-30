@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Whole verified table units and scoped short-note coverage, without gold facts."""
+"""Select complete table units and relevant short notes within the requested scope."""
 from pocket_memory.rag.performance import completion
 import hashlib
 import re
@@ -56,8 +56,7 @@ def _ocr_unit(hit, originals):
 
 
 def coverage_pack(question,retrieved,notes,schemas,scope,budget=1500,*,ocr_originals=None,audit=None):
-    # Unscoped synthesis remains on the established path: both experimental
-    # alternatives failed complete semantic review and are not promoted.
+    # The caller handles requests without a source scope.
     if not scope:return None
     ids={h.node.metadata['source_key'] for h in retrieved}
     if len(ids)<2 or (len(question)<55 and len(scope)<2):return None

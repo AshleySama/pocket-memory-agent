@@ -1,11 +1,8 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Isolated, bounded LlamaIndex experiment. Never changes the product or corpus.
-
-Only questions (not expected answers) enter Candidate. The frozen gold stays in
-selection.json for a separate post-run review. One local HTTP request per case.
-"""
+"""Retrieve note passages with local embeddings and BM25, combine their rankings,
+and supply the selected evidence to the local language model."""
 from __future__ import annotations
 from pocket_memory.rag.performance import completion
 from pocket_memory.rag.performance import timed, span, metric

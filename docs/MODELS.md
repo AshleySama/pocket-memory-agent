@@ -14,9 +14,9 @@ This source repository does not ship model weights. Model files are large, have 
 | Retained-path reranking | FlashRank 0.2.10 with `ms-marco-MultiBERT-L-12` | Local scorer; the model, original vocabulary and manifest are required. |
 | Sentence/lexical resources | NLTK `punkt_tab` and `stopwords` | Install before using retained mode; no startup download is required. |
 
-## 1.2.0-beta.1 asset layout
+## Local model layout
 
-This Beta keeps the existing **Qwen3-4B-Instruct-2507 Q4_K_M** model configuration. Installing `requirements.txt` installs libraries, not weights. In source mode, place assets under the repository's `models/` directory:
+The default chat model is **Qwen3-4B-Instruct-2507 Q4_K_M**. Install the Python libraries from `requirements.txt` and place the model files under `models/` when running from source.
 
 ```text
 models/
@@ -69,7 +69,7 @@ Create `models/reranker-manifest.json` as UTF-8 JSON using the following provena
 }
 ```
 
-The runtime reads the manifest's UTF-8 text into the rerank-cache key alongside the question, evidence and tokenizer protocol. Keep a stable manifest with the installed assets; a changed manifest invalidates cache identity. The record above deliberately includes model assets only and requires no private development directories. It is a provisioning record, not an answer-quality certificate.
+The runtime includes the manifest text, question, evidence and tokenizer protocol in the rerank-cache key. Changing the manifest invalidates earlier cache entries.
 
 The upstream archive's `tokenizer.json` contains 30,522 token IDs, while this model and its original `vocab.txt` use 105,879. Pocket Memory constructs its in-memory WordPiece tokenizer from the original vocabulary and configuration and validates the IDs, using protocol `original-vocab-bert-wordpiece-v1`. Keep the original files unchanged; do not substitute the unrelated tokenizer vocabulary. FlashRank library code and model assets have different licenses: see [Third-party notices](../licenses/THIRD_PARTY_NOTICES.md) and the archive publisher's [model card](https://huggingface.co/prithivida/flashrank/blob/858a1ac046a05663a35367eac852d7f76feeefdd/README.md).
 
@@ -81,15 +81,15 @@ During source setup, with network access available, install resources explicitly
 .\.venv\Scripts\python.exe -m nltk.downloader -d models/nltk-data punkt_tab stopwords
 ```
 
-The packaged Beta includes the English resources used by the retained pipeline. Source setup may install all languages supplied by those NLTK packages. Retain their individual license/readme files. The runtime defaults `NLTK_DATA` to its local asset directory; if you set that environment variable yourself, it must point to a compatible prepared resource tree.
+The full package includes the English resources used for retrieval. Source setup may install all languages supplied by those NLTK packages. Retain their individual notices. The runtime sets `NLTK_DATA` to its local asset directory by default. If you set this variable yourself, point it at the prepared resource tree.
 
-The upstream [NLTK data license overview](https://github.com/nltk/nltk_data/blob/gh-pages/LICENSE-OVERVIEW.md) and [dataset license table](https://github.com/nltk/nltk_data/blob/gh-pages/DATASET-LICENSES.md) mark `punkt_tab` and `stopwords` dataset licenses as unclarified/unknown. NLTK software's Apache-2.0 license does not resolve the data licenses. The Beta notices retain the source READMEs and record this unresolved status; they do not certify public redistribution clearance. See [Third-party notices](../licenses/THIRD_PARTY_NOTICES.md).
+The upstream [NLTK data license overview](https://github.com/nltk/nltk_data/blob/gh-pages/LICENSE-OVERVIEW.md) and [dataset license table](https://github.com/nltk/nltk_data/blob/gh-pages/DATASET-LICENSES.md) mark `punkt_tab` and `stopwords` dataset licenses as unclarified/unknown. Keep the original dataset notices and check the data terms for your intended distribution. See [third-party notices](../licenses/THIRD_PARTY_NOTICES.md).
 
 If retained assets are unavailable, basic notes and keyword search remain usable. An explicit `"rag_backend": "legacy"` setting in the active configuration followed by a restart selects the compatibility backend; it does not make missing GGUF, embedding or OCR models available and is not an equivalent-quality claim.
 
 ## Model choice
 
-Changing the selected GGUF file does not automatically prove the result is equivalent. Model instruction following, context behavior, tokenizer assumptions, output speed, memory use, and Chinese retrieval-grounded answer quality can change. Test a candidate model against your own de-identified acceptance set before relying on it.
+A different GGUF can change memory use, response time, Chinese-language answers and source selection. Check a few representative questions against their original passages when choosing a model.
 
 Use the application model selector only for compatible GGUF files. Other model families may load but may produce degraded answers or fail because their chat template and tokenizer behavior differ.
 

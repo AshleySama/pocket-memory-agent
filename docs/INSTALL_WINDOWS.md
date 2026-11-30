@@ -1,42 +1,27 @@
-# Windows Installation and Local Operation
+# Windows installation
 
-## Source mode
+Pocket Memory runs on Windows 10 or 11 (x64). The desktop interface uses Microsoft Edge WebView2.
 
-1. Install Python 3.11 or later.
-2. Clone [AshleySama/pocket-memory-agent](https://github.com/AshleySama/pocket-memory-agent).
-3. Run `setup_venv.bat` from the repository root. It installs the full `requirements.txt` dependency set, including retained-RAG requirements, and verifies imports. Model assets are a separate step; see [MODELS.md](MODELS.md).
-4. Run `run_dev.bat`.
+## Complete offline package
 
-The first launch creates a local data directory. Development runs can use `--data-dir .\dev-data` to avoid mixing test content with personal content.
-
-## Complete Windows package
-
-Extract the full offline ZIP to a new folder, then run `PocketMemory.exe` from that folder. Keep the executable, its runtime directory and its models together. To try an existing library safely, restore a complete backup into a separate data folder.
+1. Extract the entire ZIP into a new writable folder.
+2. Leave `PocketMemory.exe`, `_internal`, `models`, `licenses`, and the installation record together. Run `PocketMemory.exe`.
+3. Use **Settings → Data** to check the location of your library. A complete backup includes notes and attachments.
 
 ## Software updates
 
-Complete offline packages include the model assets. Program-only update packages reuse the installed models and keep the existing library and configuration. Do not use a program-only ZIP as a fresh installation or manually copy individual runtime files over an existing installation.
+Open **Settings → Software Update** to check for a newer version. The program update reuses the models on your computer. Before updating, save your edits and export a complete backup in **Settings → Data**.
 
-Before an upgrade, save edits and create a complete backup from the data settings. Keep the original installation, notes, attachments, models and transaction backups until the upgraded version is confirmed to work.
+If an update fails, read the message in the update panel. Security software can quarantine an update component. On a managed computer, follow your organization's policy if you see a security alert. If you are permitted to use the official complete package, exit Pocket Memory from the notification area, extract the whole package into a new folder, and start it there. Choose the original library in **Settings → Data**. Keep your previous installation and backup until your notes and attachments open correctly.
 
-Some enterprise SentinelOne installations quarantine the staged update component. This remains a known compatibility issue; local upgrade and rollback checks do not establish approval by an enterprise security policy. If a security alert appears, stop repeated attempts, keep the diagnostic and ask the security administrator to review it. Do not disable protection or repeatedly restore and execute quarantined files. If a file is missing, unreadable or fails its manifest/hash check, the application must stop the update rather than install incomplete files.
+## Source mode
 
-A normal change to valid release information before execution requires a fresh update check. It is distinct from a component-integrity failure. Updating this source repository does not automatically publish a new installer or change the download feed.
+1. Install Python 3.11 (x64) and clone the [source repository](https://github.com/AshleySama/pocket-memory-agent).
+2. Run `setup_venv.bat` in the repository root to install Python dependencies. For OCR, semantic search and model-backed answers, prepare the corresponding [model assets](MODELS.md).
+3. Run `run_dev.bat`. To open the local interface explicitly in a browser, pass `--browser` to `app.py` when using the project's virtual environment.
 
-## Desktop runtime
+## Data and drafts
 
-PyWebView uses Microsoft Edge WebView2 when it is available. If WebView2 is unavailable, the application may open in the system browser instead. The local service remains bound to `127.0.0.1`, `localhost`, or `::1` only.
+**Settings → Data** can switch to a different library or migrate the active library to a new folder. Switching opens the selected folder. Migration copies the active library. Use complete backup and restore to keep notes, attachments and indexes together.
 
-## Models are optional components
-
-Basic note editing, local files, backups, and keyword search work without local model files. OCR, semantic retrieval, automatic organization, and local Q&A require their corresponding model assets. Follow [MODELS.md](MODELS.md) rather than copying a model from an untrusted source.
-
-## Reading, editing and save recovery
-
-A note initially opens for reading. Choose Edit to change content and Read when finished. The formatting toolbar appears while editing. Existing notes autosave after a short pause. Check the save status after editing. If a save fails, retry or open the draft box to recover a locally retained draft. Deletion requires confirmation.
-
-## Data location and backups
-
-Use the in-app data settings to switch or migrate a data directory. Switching enters another data directory without copying the active knowledge base; migration copies data to a new target. Use the application's complete-backup action before upgrades, experiments, or manual file operations.
-
-Do not delete only the `notes` directory to clear a library. Notes, attachments, and SQLite metadata/indexes must stay consistent.
+Existing notes autosave after a short pause. New notes need an initial save. If a save fails, check the save status and use **Retry** or the draft box to recover the edit.

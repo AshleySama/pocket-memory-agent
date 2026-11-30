@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Accepted bound-facts entry point with explicit host-owned dependencies.
+"""Question-answering entry point with host-managed model and retrieval services.
 
 The wrapper preserves the original stage/ask binding, source-scope adapter,
 registry finalization and deterministic direct-record branch. The caller owns

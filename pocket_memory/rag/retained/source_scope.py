@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Metadata-only source expressions. No questions, gold facts or titles hard coded.
+"""Resolve source references using library metadata.
 
 Resolve each named source's immediately following members, then union independent
 expressions. A later reference to the *subject* of a question never expands scope.

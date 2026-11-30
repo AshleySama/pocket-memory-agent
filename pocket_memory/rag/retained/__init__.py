@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Retained, source-backed QA protocol promoted from the accepted candidate.
+"""Source-backed question answering for local notes and documents.
 
 The host owns service lifetimes and request serialization. Import Candidate
 explicitly when its optional retrieval dependencies have been configured.

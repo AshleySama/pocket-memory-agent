@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Conservative, source-bound records; no LLM, question IDs, gold or answer repair.
+"""Build direct answers from explicitly scoped note records.
 
 Only explicit one-note scopes are eligible. Unproved relations return to the
 unchanged retained pipeline. A direct answer and its source are one object.

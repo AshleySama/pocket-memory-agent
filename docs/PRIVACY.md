@@ -1,16 +1,13 @@
-# Privacy and Data Boundaries
+# Privacy and local data
 
-Pocket Memory is designed as a local-first desktop application:
+Notes, imported files, attachments, indexes and model files are stored on your computer. Questions and their selected source passages are processed by the local model. The HTTP service accepts connections on loopback addresses.
 
-- Notes, imported files, attachments, metadata, indexes, and configured model files are managed in local directories selected by the user.
-- The default intelligent Q&A path loads a local model; it does not require a cloud LLM API key.
-- The local HTTP service is restricted to loopback addresses.
+## Network access
 
-## Important limits
+Version checks and downloads contact the configured release service. Downloading a model contacts its publisher. Basic note editing, keyword search and use of an installed local model can run offline.
 
-- Local storage is not equivalent to a formal security certification, encryption guarantee, backup strategy, or organizational compliance program.
-- The optional model downloader contacts its configured model host only after a user starts the download. Review its model source and license before use.
-- The user is responsible for deciding what data may be imported, how the computer is protected, and where backups are stored.
-- Do not expose the local service through port forwarding or an internet-facing proxy.
+## Your library
 
-When reporting bugs publicly, use synthetic examples and remove notes, attachments, personal information, credentials, and organization-specific data.
+Check your data folder and export a complete backup under **Settings → Data**. Protect access to your computer and the folders where you keep notes or backups. Keep the local service bound to loopback addresses.
+
+When reporting a bug, use public or synthetic material. Remove names, file paths, credentials and document contents from screenshots and logs before sharing them.

@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Local candidate only: constrained source keys, exact evidence, safe rendering.
+"""Validate source keys and render citations for a single model response.
 
 Numeric display labels belong to the application. Never infer a source from a
 table row number, choose the nearest citation, or silently patch a model answer.

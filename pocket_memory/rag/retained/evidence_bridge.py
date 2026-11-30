@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Canonical original evidence and bounded multi-clause retrieval; no gold input."""
+"""Collect original passages for questions with multiple clauses."""
 from pocket_memory.rag.performance import timed, span, metric
 from pocket_memory.rag.performance import span as performance_span
 import copy
@@ -200,7 +200,7 @@ class Bridge:
                 raw=node.metadata.get('raw_evidence',[])
                 if raw and all(s in source.get('raw_evidence',[]) for s in raw):
                     old_rows.append(NodeWithScore(node=node,score=source.get('score')));break
-        # Previously selected exact rows are preservation anchors, not gold.
+        # Include the exact rows already selected for this question.
         # New retrieval may supplement them but may not silently replace them.
         main_rows=[h for h in groups[0] if h.node.metadata.get('kind')=='table_row'] if groups else []
         table_keys={h.node.metadata['source_key'] for h in main_rows[:2]+old_rows}|scoped

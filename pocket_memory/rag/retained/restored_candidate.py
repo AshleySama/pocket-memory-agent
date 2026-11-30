@@ -1,12 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Restore the prior isolated answer protocol; never changes production imports.
-
-Retrieval and packing reuse the accepted pre-chain pilot (BGE/BM25/RRF).
-One answer completion only. Existing deterministic citation guard is reused;
-its optional second model call is disabled for this frozen eight-call batch.
-"""
+"""Generate one answer from ranked passages and validate its citations."""
 from . import pilot
 from .citation_guard import apply_guard
 

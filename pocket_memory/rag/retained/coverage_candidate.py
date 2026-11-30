@@ -1,12 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""One explicit compatibility boundary and one free-text completion path.
-
-The pinned v19 module is the preserved capability boundary. The verified bridge
-is used only as a source assembly component, never as another answer engine.
-No question planner, generated source selector or answer resynthesis is used.
-"""
+"""Assemble source evidence and pass the prepared request to the answer generator."""
 from pocket_memory.rag.performance import completion
 import time
 from . import pilot

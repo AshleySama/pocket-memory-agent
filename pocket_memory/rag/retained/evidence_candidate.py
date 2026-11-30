@@ -1,7 +1,7 @@
 # Copyright 2026 AshleySama
 # SPDX-License-Identifier: Apache-2.0
 
-"""Isolated evidence layer; model, retrieval, prompt and citation guard unchanged."""
+"""Assemble source evidence for the retrieval and citation pipeline."""
 from pathlib import Path
 import sqlite3
 from contextlib import closing

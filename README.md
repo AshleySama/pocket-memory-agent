@@ -1,42 +1,31 @@
 # Pocket Memory
 
-Windows 本地资料工作台：把笔记、文件、问答、待办和资料汇编放在同一个工作空间。已有笔记停笔后自动保存，保存状态可见，草稿用于异常恢复；新笔记仍需首次保存。
+Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记和文件放在一起，直接向资料提问，点开引用核对原文，也可以选取几份资料整理成文稿。
 
-当前版本为 **1.1.0**。本版改进了智能问答、引用定位、资料汇编排版和首次启动体验。[查看更新说明](CHANGELOG.md)
-
-## 产品展示
-
-### [查看在线产品介绍（GitHub Pages）→](https://ashleysama.github.io/pocket-memory-agent/)
-
-<p align="center">
-  <img src="website/pocket-memory-workbench-demo.png?v=20261118" alt="Pocket Memory 当前工作台：分类、笔记列表与多页签编辑区" width="760">
-</p>
-
-<p align="center"><i>在同一个工作台中管理分类与笔记，用多页签整理内容。</i></p>
-
-<p align="center">
-  <img src="website/pocket-memory-project-review.png?v=20261118" alt="Pocket Memory 智能问答：原文高亮、回答与来源同屏核对" width="760">
-</p>
-
-<p align="center"><i>左侧原文高亮，右侧展示回答与来源，可逐项核对支持结论的证据。</i></p>
+当前版本为 **1.1.0**。[查看更新说明](CHANGELOG.md) · [查看产品介绍](https://ashleysama.github.io/pocket-memory-agent/)
 
 ## 功能
 
-- 多页签笔记、分类标签、收藏/置顶、历史版本；编辑草稿自动保存与恢复。
-- TXT、DOCX、XLSX、PDF、图片导入；OCR、失败重试、重复原件识别；未提交原件可暂存当前浏览器。
-- 全文检索、中文向量/BM25混合检索、重排与带出处的本地问答。保留字段/表格/OCR范围校验和确定性直答。
-- 资料汇编：搜索并选择笔记与文件，按内容范围组织资料、保留原文条件与精确引用；支持全文编辑、HTML导出、批量删除、清空与撤销。复杂培训和综合分析仍需人工核对。
-- 待办提取与文字加工：根据当前笔记或粘贴内容生成可核对、可编辑的结果；确认后保存。独立Excel分析工作台已下线，普通Excel文件导入保留。
-- 完整离线首次安装；后续程序更新复用现有模型，保护资料及配置，启动检查失败回退。
-- 桌面关闭后可从通知区域双击恢复，托盘右键退出结束程序；使用 Windows 原生窗口选择资料目录。
+- **记录与整理**　用页签管理长笔记，用分类、标签和双向链接组织资料。编辑已有笔记时自动保存，草稿箱可用于恢复未提交的内容。
+- **导入文件**　支持 TXT、DOCX、XLSX、PDF 和图片，保留原件。搜索可定位到文档的页码、工作表或相应的笔记页签。
+- **基于资料提问**　通过全文、关键词和语义检索找到相关段落，在本机生成带引用的回答。点击引用即可回到来源，核对答案所依据的文字。
+- **发现关联**　知识图谱展示笔记、标签和双向链接之间的关系。
+- **生成资料汇编**　按需选择笔记和文件，限定内容范围，生成可编辑、可导出的 HTML 文稿。
+- **处理待办**　从笔记或粘贴的内容中提取行动项，修改并确认后保存。
 
-默认使用现有 Qwen3-4B-Instruct-2507 Q4_K_M GGUF。资料和推理留在本机；自动更新/模型补充下载是可选网络行为，不是云端生成。复杂跨文档、条件推理、碎裂OCR仍需人工核对；正式版本号不等于答案准确率保证。T14s等纯CPU办公电脑的长问答可能需要几十秒。
+![Pocket Memory 工作台，包含笔记列表和多页签编辑区](site/static/img/workspace-tabs-supplied-20261118.png)
 
-已知限制：部分公司电脑的 SentinelOne 会隔离暂存的更新组件，导致自动更新失败。当前失败保护不代表该拦截已经解决；遇到安全软件提示时，应保留诊断并交由管理方核验，不反复补回或执行被隔离文件。升级注意事项见[安装与更新说明](docs/INSTALL_WINDOWS.md#software-updates)。源码推送不会自动发布COS下载。
+![智能问答界面，回答、引用和原文高亮可同时核对](site/static/img/rag-supplied-20261118.png)
+
+## 在 Windows 上使用
+
+完整离线包包含本地 4B 模型。将整个压缩包解压到新的可写文件夹，双击 `PocketMemory.exe`。升级前可在“设置 → 数据”导出完整备份，并在新版本中确认笔记和附件均可打开。[安装与更新说明](docs/INSTALL_WINDOWS.md#software-updates)
+
+默认模型是 Qwen3-4B-Instruct-2507 Q4_K_M，资料检索和模型推理都在本机运行。办公笔记本上的首问时间会随硬件、资料长度和模型加载状态变化。涉及金额、期限或例外条件时，可点开引用逐项核对。
 
 ## 从源码运行
 
-Windows 10/11 x64，Python 3.11；桌面窗口建议安装Edge WebView2。
+在 Windows 10/11 x64 上安装 Python 3.11，并为桌面窗口准备 Microsoft Edge WebView2。在 PowerShell 中运行以下命令。
 
 ```powershell
 git clone https://github.com/AshleySama/pocket-memory-agent.git
@@ -45,19 +34,17 @@ cd pocket-memory-agent
 .\run_dev.bat
 ```
 
-按 [模型说明](docs/MODELS.md) 准备本地模型。GitHub不包含模型、DLL/EXE、安装包、私人资料或开发期间的原始评测记录。完整离线包面向无需配置Python的新用户；腾讯云下载文件另行发布，本提交不会自动上线下载。
+模型文件需单独准备。基础笔记管理和关键词检索可以直接使用。[模型配置说明](docs/MODELS.md)
 
-## 构建与验证
+## 构建与测试
 
-开发者可查看[程序结构](docs/ARCHITECTURE.md)、[离线构建说明](docs/OFFLINE_BUILD.md)和[版本记录](CHANGELOG.md)。
-
-以下测试覆盖笔记保存、文档导入、问答引用、汇编导出和旧版本更新交接。使用临时数据即可运行。
+本地开发可参考[程序结构](docs/ARCHITECTURE.md)和[离线构建说明](docs/OFFLINE_BUILD.md)。从仓库根目录运行以下测试，可以检查笔记保存、文档导入、问答引用、汇编导出和升级交接。
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 node tests/frontend/test_note_citation_spans.cjs
 ```
 
-## 开源组件与许可
+## 许可
 
-使用 llama-cpp-python / llama.cpp、LlamaIndex core/BM25、FlashRank、BGE、RapidOCR、ONNX Runtime、PyMuPDF、python-docx、openpyxl 等。借鉴来源管理思想不代表完整采用某个开源产品。详见 [NOTICE](NOTICE)、[第三方声明](licenses/THIRD_PARTY_NOTICES.md)、[源码分发说明](licenses/SOURCE_DISTRIBUTION.md) 与 `licenses/`。模型和依赖分别遵守其许可证；许可证是分发必要文件，保留在离线包中。
+项目源码采用 Apache-2.0。模型与第三方依赖分别遵循其发布方的许可。[源码许可证](LICENSE) · [署名通知](NOTICE) · [第三方声明](licenses/THIRD_PARTY_NOTICES.md) · [源码分发说明](licenses/SOURCE_DISTRIBUTION.md)

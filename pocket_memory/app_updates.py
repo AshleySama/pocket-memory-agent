@@ -78,7 +78,7 @@ def trusted_url(url: str, *, package=False) -> str:
     parsed = urllib.parse.urlsplit(url)
     if (parsed.scheme != "https" or parsed.netloc != TRUSTED_HOST
             or parsed.username or parsed.password or parsed.query or parsed.fragment):
-        raise UpdateError("更新地址必须是固定腾讯云发布域名的 HTTPS 地址。")
+        raise UpdateError("更新地址必须使用官方发布域名和 HTTPS。")
     decoded = urllib.parse.unquote(parsed.path)
     _relative(decoded.lstrip("/"))
     if not parsed.path.startswith("/") or parsed.path.startswith("//") or "%" in decoded:

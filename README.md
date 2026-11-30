@@ -2,7 +2,9 @@
 
 Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记和文件放在一起，直接向资料提问，点开引用核对原文，也可以选取几份资料整理成文稿。
 
-当前版本为 **1.1.0**。[查看更新说明](CHANGELOG.md) · [查看产品介绍](https://ashleysama.github.io/pocket-memory-agent/)
+当前版本为 **1.1.0**。[查看产品介绍](https://ashleysama.github.io/pocket-memory-agent/)
+
+![Pocket Memory 笔记工作台，左侧是分类，中间是笔记列表，右侧是多页签编辑区](site/static/img/workbench-20261116.png)
 
 ## 功能
 
@@ -19,22 +21,29 @@ Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记
 
 ## 在 Windows 上使用
 
-完整离线包包含本地 4B 模型。将整个压缩包解压到新的可写文件夹，双击 `PocketMemory.exe`。升级前可在“设置 → 数据”导出完整备份，并在新版本中确认笔记和附件均可打开。[安装与更新说明](docs/INSTALL_WINDOWS.md#software-updates)
+想直接使用，可以从[产品页下载完整离线包](https://ashleysama.github.io/pocket-memory-agent/#download)。完整包内置本地 4B 模型，解压到新的可写文件夹后，双击 `PocketMemory.exe` 即可启动。
 
 默认模型是 Qwen3-4B-Instruct-2507 Q4_K_M，资料检索和模型推理都在本机运行。办公笔记本上的首问时间会随硬件、资料长度和模型加载状态变化。涉及金额、期限或例外条件时，可点开引用逐项核对。
 
 ## 从源码运行
 
-在 Windows 10/11 x64 上安装 Python 3.11，并为桌面窗口准备 Microsoft Edge WebView2。在 PowerShell 中运行以下命令。
+在 **Windows 10/11 x64** 上安装 **64 位 Python 3.11**，安装时勾选 **Add python.exe to PATH**。在 GitHub 点击 **Code → Download ZIP** 并完整解压，或运行 `git clone https://github.com/AshleySama/pocket-memory-agent.git`。在含有 `app.py` 的文件夹打开 PowerShell，选下面一种方式启动。
+
+### 在浏览器里体验笔记和搜索
+
+首次运行这三条命令。以后只需运行最后一条，就能打开同一份笔记。
 
 ```powershell
-git clone https://github.com/AshleySama/pocket-memory-agent.git
-cd pocket-memory-agent
-.\setup_venv.bat
-.\run_dev.bat
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "numpy>=1.26,<3.0" "markdown-it-py==4.0.0"
+.\.venv\Scripts\python.exe app.py --browser --data-dir .\dev-data --port 8765
 ```
 
-模型文件需单独准备。基础笔记管理和关键词检索可以直接使用。[模型配置说明](docs/MODELS.md)
+### 运行完整桌面工作台
+
+桌面窗口需要 Microsoft Edge WebView2 Runtime。首次运行 `.\setup_venv.bat` 并保持联网。看到 `all imports OK` 后按任意键返回，再运行 `.\run_dev.bat`。以后只需运行启动脚本。两种方式默认都把笔记保存在项目的 `dev-data` 文件夹。[启动与退出说明](docs/INSTALL_WINDOWS.md#source-mode)
+
+GitHub 源码包不含模型权重。要启用完整的本地智能问答，还需准备 4B 模型、语义检索和重排等资源。图片文字识别另需 OCR 模型。[模型文件及放置位置](docs/MODELS.md)
 
 ## 构建与测试
 

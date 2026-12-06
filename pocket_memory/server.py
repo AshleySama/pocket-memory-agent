@@ -16,6 +16,7 @@ import re
 import shutil
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,7 +39,7 @@ from pocket_memory.model_download import ModelDownloadService
 from pocket_memory.ocr import OcrService
 from pocket_memory.rag import IntentRouter, QueryResolver, RagPipeline
 from pocket_memory.rag.development import DeferredModelUnavailable, LiveRagPipeline
-from pocket_memory.rag.ask_scope import resolve_ask_scope, source_catalog, conflicting_source_title
+from pocket_memory.rag.ask_scope import resolve_ask_scope, source_catalog, conflicting_source_title, unique_title_subject
 from pocket_memory.reporting import ReportService
 from pocket_memory.storage import NoteStore, NoteContentConflict
 from pocket_memory.tools import ToolRegistry
@@ -87,7 +88,14 @@ class PocketMemoryServer(ThreadingHTTPServer):
         self.embedding_service = embedding_service or EmbeddingService(store)
         if intelligence_service is None:
             from pocket_memory.intelligence import LlamaCppTextEngine
-            engine = LlamaCppTextEngine(model_path=resolve_model_path(config.llm_model_path))
+            engine = LlamaCppTextEngine(
+                model_path=resolve_model_path(config.llm_model_path),
+                performance_mode=getattr(config, "performance_mode", "auto"),
+                ai_provider=getattr(config, "ai_provider", "local"),
+                remote_base_url=getattr(config, "remote_base_url", ""),
+                remote_model_name=getattr(config, "remote_model_name", ""),
+                remote_api_key=getattr(config, "remote_api_key", ""),
+            )
             intelligence_service = IntelligenceService(
                 store, engine=engine, on_complete=self._after_ai, auto_apply=config.ai_auto_apply
             )
@@ -96,6 +104,7 @@ class PocketMemoryServer(ThreadingHTTPServer):
         self.model_download_service = model_download_service or ModelDownloadService(
             writable_models_path(),
             bundled_model_path=resolve_model_path(config.llm_model_path),
+            on_installed=lambda: self.intelligence_service.retry_model(),
         )
         self.document_service = DocumentImportService(store, self.embedding_service, self.ocr_service.engine)
         self.rag_pipeline = RagPipeline(store, self.embedding_service)
@@ -505,7 +514,7 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
                     self.send_header('Content-Length',str(len(payload)))
                     self.end_headers(); self.wfile.write(payload)
                 elif len(parts) == 3:
-                    self._json({'report':report,'html':render_report(report),'active_job':workspace.active_job(report['id'])})
+                    self._json({'report':report,'html':render_report(report,appendix=True),'active_job':workspace.active_job(report['id'])})
                 else: raise KeyError('report route')
             else: raise KeyError('report route')
             return
@@ -648,6 +657,10 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/intelligence/models":
             self._json({"models": self.server.intelligence_service.list_models(),
                         "current": self.server.config.llm_model_path})
+        elif parsed.path == "/api/intelligence/ollama-models":
+            from pocket_memory.remote_llm import probe_ollama_models
+            query_url = parse_qs(parsed.query).get("base_url", [""])[0].strip() or "http://127.0.0.1:11434"
+            self._json({"models": probe_ollama_models(query_url)})
         elif parsed.path == "/api/models/default-download":
             self._json(self.server.model_download_service.status())
         elif parsed.path == "/api/onboarding/status":
@@ -659,11 +672,37 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/tools/schedules":
             self._json(self.server.tool_registry.list_schedules())
         elif parsed.path == "/api/settings":
+            from pocket_memory.remote_llm import PROVIDER_PRESETS, mask_api_key
+            intel_status = self.server.intelligence_service.status()
+            if getattr(sys, "frozen", False):
+                mcp_cmd = str(Path(sys.executable).resolve())
+                mcp_args = ["--mcp", "--data-dir", str(self.server.store.data_dir)]
+            else:
+                mcp_cmd = str(Path(sys.executable).resolve())
+                mcp_args = [str((Path(__file__).resolve().parent.parent / "app.py").resolve()), "--mcp", "--data-dir", str(self.server.store.data_dir)]
+            mcp_snippet = {
+                "mcpServers": {
+                    "pocket-memory": {
+                        "command": mcp_cmd,
+                        "args": mcp_args,
+                    }
+                }
+            }
             self._json({
                 "data_dir": str(self.server.store.data_dir),
                 "theme": self.server.config.theme,
                 "ai_auto_apply": self.server.config.ai_auto_apply,
                 "ai_warmup_on_start": self.server.config.ai_warmup_on_start,
+                "performance_mode": getattr(self.server.config, "performance_mode", "auto"),
+                "hardware_profile": intel_status.get("hardware_profile", {}),
+                "ai_provider": getattr(self.server.config, "ai_provider", "local"),
+                "remote_base_url": getattr(self.server.config, "remote_base_url", ""),
+                "remote_model_name": getattr(self.server.config, "remote_model_name", ""),
+                "has_remote_api_key": bool(getattr(self.server.config, "remote_api_key", "")),
+                "masked_remote_api_key": mask_api_key(getattr(self.server.config, "remote_api_key", "")),
+                "provider_presets": PROVIDER_PRESETS,
+                "default_model_download": self.server.model_download_service.status(),
+                "mcp_config": mcp_snippet,
                 "background": self._custom_asset_url("background-custom"),
             })
         elif parsed.path == "/api/update/check":
@@ -718,7 +757,7 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
                 self._json(self.server.report_workspace.create_job(self._read_json()), HTTPStatus.ACCEPTED)
             elif parsed.path == '/api/report-workspace/restore':
                 report=self.server.report_workspace.restore(self._read_json().get('undo_token'))
-                self._json({'report':report,'html':render_report(report)})
+                self._json({'report':report,'html':render_report(report,appendix=True)})
             elif parsed.path == '/api/report-workspace/delete-batch':
                 body = self._read_json()
                 if not isinstance(body, dict) or set(body) != {'reports', 'all_reports'}:
@@ -731,10 +770,10 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
                 self._json(self.server.report_workspace.restore_many(body['undo_token']))
             elif len(parts) == 4 and parts[3] == 'save':
                 report=self.server.report_workspace.save_edit(parts[2],self._read_json())
-                self._json({'report':report,'html':render_report(report)})
+                self._json({'report':report,'html':render_report(report,appendix=True)})
             elif len(parts)==4 and parts[3]=='outline':
                 report=self.server.report_workspace.save_outline(parts[2],self._read_json())
-                self._json({'report':report,'html':render_report(report)})
+                self._json({'report':report,'html':render_report(report,appendix=True)})
             elif len(parts)==4 and parts[3]=='compose':
                 self._json(self.server.report_workspace.compose(parts[2],self._read_json()),HTTPStatus.ACCEPTED)
             elif len(parts)==4 and parts[3]=='resume-reading':
@@ -900,13 +939,27 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
             # topic search. They do not prove that a referent is missing.
             # Keep the existing explicit-entity/deictic check; field/record
             # ambiguity is resolved against evidence inside the normal route.
+            is_ambiguous_multi_subject_followup = (understanding.reason == "ambiguous_history_subjects")
+            is_cold_unbound_pronoun = (
+                not scoped_reference
+                and understanding.reason == "followup_without_history"
+                and (QueryResolver.is_unbound_pronoun_query(question) or QueryResolver.is_subjectless_field_ellipsis(question))
+            )
             if (needs_action_target_clarification or
-                    (not scoped_reference and self.server.rag_pipeline.requires_clarification(clarification_question))):
-                answer = (
-                    self._action_target_clarification_answer(question)
-                    if needs_action_target_clarification
-                    else "请明确要咨询的对象名称，或选择当前笔记／指定资料范围后再提问。例如具体的 Agent、合同或项目名称。"
-                )
+                    is_ambiguous_multi_subject_followup or
+                    is_cold_unbound_pronoun or
+                    (not scoped_reference and self.server.rag_pipeline.requires_clarification(
+                        clarification_question, title_match=lambda subject: unique_title_subject(self.server.store, subject, ask_scope)))):
+                if needs_action_target_clarification:
+                    answer = self._action_target_clarification_answer(question)
+                elif is_ambiguous_multi_subject_followup:
+                    cands = list(getattr(understanding, "ambiguous_candidates", ()) or ())
+                    if len(cands) >= 2:
+                        answer = f"上文同时提到了{'和'.join(cands[:2]) if len(cands) == 2 else '、'.join(cands)}，请明确您具体要询问的是其中哪一个对象？"
+                    else:
+                        answer = "上文提到了多个并列对象，指代不唯一；请明确您具体要询问的对象名称后再提问。"
+                else:
+                    answer = "请明确要咨询的对象名称，或选择当前笔记／指定资料范围后再提问。例如具体的 Agent、合同或项目名称。"
                 timing = self._ask_timing(request_started, retrieval_seconds=0.0)
                 if body.get("stream"):
                     self._send_simple_stream(answer, "clarification", {}, timing=timing,
@@ -1186,6 +1239,82 @@ class PocketMemoryHandler(BaseHTTPRequestHandler):
                 "ai_warmup_on_start": enabled,
                 "warming": self.server.intelligence_service.warming_up,
             })
+        elif parsed.path == "/api/settings/performance-mode":
+            body = self._read_json()
+            raw_mode = str(body.get("mode", "auto")).strip().lower()
+            from pocket_memory.hardware_profile import VALID_PERFORMANCE_MODES
+            if raw_mode not in VALID_PERFORMANCE_MODES:
+                self._json({"error": f"不支持的性能档位: {raw_mode}"}, HTTPStatus.BAD_REQUEST)
+                return
+            saved_mode = self.server.config.set_performance_mode(raw_mode)
+            profile = self.server.intelligence_service.set_performance_mode(saved_mode)
+            self._json({
+                "performance_mode": saved_mode,
+                "hardware_profile": profile,
+            })
+        elif parsed.path == "/api/settings/ai-provider":
+            body = self._read_json()
+            from pocket_memory.remote_llm import PROVIDER_PRESETS, VALID_AI_PROVIDERS
+            raw_provider = str(body.get("provider", "local")).strip().lower()
+            if raw_provider not in VALID_AI_PROVIDERS:
+                self._json({"error": f"不支持的引擎模式: {raw_provider}"}, HTTPStatus.BAD_REQUEST)
+                return
+            preset = PROVIDER_PRESETS[raw_provider]
+            base_url = str(body.get("base_url") or preset["base_url"]).strip()
+            model_name = str(body.get("model_name") or preset["default_model"]).strip()
+            api_key_in = body.get("api_key")
+            api_key_to_save = None if api_key_in is None else str(api_key_in).strip()
+            effective_key = (
+                self.server.config.remote_api_key
+                if api_key_to_save is None
+                else api_key_to_save
+            )
+            if raw_provider != "local":
+                if not base_url or not model_name:
+                    self._json({"error": "请填写完整的服务地址与模型名称"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if preset.get("requires_key") and not effective_key:
+                    self._json({"error": f"请填写 {preset['label']} 的 API 密钥"}, HTTPStatus.BAD_REQUEST)
+                    return
+            saved = self.server.config.set_ai_provider(
+                provider=raw_provider,
+                base_url=base_url,
+                model_name=model_name,
+                api_key=api_key_to_save,
+            )
+            status = self.server.intelligence_service.configure_provider(
+                provider=raw_provider,
+                base_url=saved["remote_base_url"],
+                model_name=saved["remote_model_name"],
+                api_key=effective_key,
+            )
+            invalidate = getattr(self.server.rag_pipeline, "invalidate", None)
+            if callable(invalidate):
+                invalidate("provider_switch")
+            self._json({**saved, "status": status})
+        elif parsed.path == "/api/settings/ai-provider/test":
+            body = self._read_json()
+            from pocket_memory.remote_llm import PROVIDER_PRESETS, RemoteOpenAICompatibleLLM, normalize_ai_provider
+            prov = normalize_ai_provider(body.get("provider", "custom"))
+            if prov == "local":
+                self._json({"ok": True, "model": "local-gguf", "reply": "本机私密模式无需联网测试"})
+                return
+            preset = PROVIDER_PRESETS[prov]
+            base_url = str(body.get("base_url") or preset["base_url"]).strip()
+            model_name = str(body.get("model_name") or preset["default_model"]).strip()
+            raw_key = body.get("api_key")
+            effective_key = self.server.config.remote_api_key if raw_key is None else str(raw_key).strip()
+            try:
+                probe_llm = RemoteOpenAICompatibleLLM(
+                    provider=prov,
+                    base_url=base_url,
+                    model_name=model_name,
+                    api_key=effective_key,
+                    timeout=15.0,
+                )
+                self._json(probe_llm.test_connection())
+            except Exception as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         elif parsed.path == "/api/tags/merge":
             body = self._read_json()
             try:

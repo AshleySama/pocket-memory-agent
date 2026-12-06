@@ -46,7 +46,7 @@ def request(question):
     return None
 
 
-def document_passages(database, documents, remaining):
+def document_passages(database, documents, remaining, *, require_complete=False):
     """Inspect saved document chunks including those not yet embedded. Stop at the budget."""
     if not documents:
         return ()
@@ -54,6 +54,7 @@ def document_passages(database, documents, remaining):
         return None
     placeholders = ','.join('?' for _ in documents)
     rows = []
+    seen = {}
     with closing(sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro', uri=True)) as db:
         query = (f'SELECT document_id, CASE WHEN length(text)<=? THEN text END FROM document_chunks '
                  f'WHERE document_id IN ({placeholders}) LIMIT ?')
@@ -62,6 +63,29 @@ def document_passages(database, documents, remaining):
                 return None
             remaining -= len(text)
             rows.append((documents[sid]['title'], text))
+            if require_complete and text.strip():
+                seen[sid] = seen.get(sid, 0) + 1
+        if require_complete:
+            library = Path(database).resolve().parent
+            meta = db.execute(f'SELECT id,status,chunk_count,file_type,stored_path FROM documents '
+                              f'WHERE id IN ({placeholders})', tuple(documents)).fetchall()
+            if len(meta) != len(documents):
+                return None
+            for sid, status, count, kind, stored_path in meta:
+                if status == 'ready' and count and seen.get(sid) == count:
+                    continue
+                # Some libraries retain failed empty TXT imports for retry.
+                # Verify the original itself is whitespace; never infer this
+                # from an error message or ignore a failed nonempty source.
+                if kind != 'txt' or count or seen.get(sid) or not stored_path:
+                    return None
+                path = (library / stored_path).resolve()
+                if not path.is_relative_to(library):
+                    return None
+                with path.open('rb') as original:
+                    prefix = original.read(65)
+                if len(prefix)>64 or prefix.removeprefix(b'\xef\xbb\xbf').strip():
+                    return None
     return rows
 
 
@@ -156,8 +180,8 @@ def prepare(question, notes, scope, ocr, documents, database):
     if total > MAX_CHARS:
         return None
     def title(note):
-        parent = notes.get(note.get('parent_note_id'))
-        return (parent['title']+' / ' if parent else '')+note['title']
+        from . import pilot
+        return pilot.note_display_title(note, notes)
     hits = [n for n in notes.values() if owner in title(n) and label in n['content']
             and re.search(r'(?m)^[ \t]*(?:[-*][ \t]+)?'+re.escape(label)+r'(?:1|一)[：:]', n['content'])]
     if len(hits) != 1:

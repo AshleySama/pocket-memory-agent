@@ -236,8 +236,8 @@ class QuestionPlan:
             note, rs = unit['note'], unit['raws']
             key = (note['id'], unit['field'], tuple((r['char_start'],r['char_end_exclusive']) for r in rs))
             if key in by_span: return by_span[key]
-            title = note['title']; parent = self.notes.get(note.get('parent_note_id'))
-            if parent: title = parent['title'] + ' / ' + title
+            from . import pilot
+            title = pilot.note_display_title(note, self.notes)
             source = dict(index=len(sources)+1, source_type='note', source_id=note['id'],
                 source_key=f'note:{note["id"]}', title=title, parent_note_id=note.get('parent_note_id'),
                 tab_name=note.get('tab_name'), kind='ocr' if unit['field']=='ocr_text' else 'content',

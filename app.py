@@ -108,6 +108,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--browser", action="store_true", help="直接使用系统浏览器打开本地界面")
     parser.add_argument("--debug", action="store_true", help="开启 DevTools（F12）和页面刷新（Ctrl+R）")
     parser.add_argument("--server-only", action="store_true", help="仅启动 server 守护进程（不打开窗口）")
+    parser.add_argument("--mcp", action="store_true", help="以标准 MCP stdio 协议启动本地知识库服务（供 Claude / Cursor 调用）")
     parser.add_argument("--warm-after-ui", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--quit", action="store_true", help="退出正在运行的后台 server")
     parser.add_argument("--restart", action="store_true", help="停掉旧 server 再启动新 server（开发改代码后用）")
@@ -543,6 +544,11 @@ def main() -> int:
     if data_dir is None:
         data_dir = default_data_dir()
         config.set_data_dir(data_dir)
+
+    # --mcp：作为标准 MCP stdio 服务供外部 AI 助手调用
+    if args.mcp:
+        from pocket_memory.mcp_server import run_mcp_stdio
+        return run_mcp_stdio(data_dir)
 
     # --server-only：作为守护子进程运行
     if args.server_only:

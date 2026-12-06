@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 
 from pocket_memory.safe_update import (MANIFEST_NAME, SafeUpdater, UpdateError,
-    _absolute, _atomic_json, _hash, _no_links, _overlap, _relative, _verify,
+    _absolute, _atomic_json, _hash, _no_links, _overlap, _read_json, _relative, _verify,
     is_program_path, validate_manifest, verify_program_source)
 from pocket_memory.version import APP_VERSION
 from pocket_memory import update_failure
@@ -384,6 +384,9 @@ class AppUpdateService:
         self._busy = False
         self._startup_integrity_pending = False
         self._check_after_integrity = False
+        self._desktop_transaction = None
+        self._desktop_started_at = None
+        self._settled_desktop_transaction = None
         self._phase = 'startup'
         self._failure = None
         self._hold_path = None
@@ -513,6 +516,76 @@ class AppUpdateService:
         if self._failure:
             raise UpdateError(update_failure.guidance(self._failure)['message'])
 
+    def _desktop_finalization(self, updater, status, journal):
+        """Inspect the running desktop's own handoff; never mutate the transaction here."""
+        token = os.environ.get('PM_UPDATE_DESKTOP_TOKEN', '')
+        name = os.environ.get('PM_UPDATE_DESKTOP_RECEIPT', '')
+        if (self._settled_desktop_transaction == status.get('transaction')
+                or not re.fullmatch(r'[0-9a-f]{64}', token) or not name
+                or status.get('version') != self.current_version
+                or status['state'] not in {'pending_health', 'committed'}):
+            return None
+        from scripts.update_worker import load_request
+        from .legacy_update_handoff import process_identity
+        try:
+            path = _absolute(name)
+            if path.name != 'desktop-ready.json':
+                return None
+            work = path.parent
+            request = load_request(work / 'request.json')
+            if (request['health_token'] != token or request['target_version'] != self.current_version
+                    or Path(request['install_dir']) != self.install or Path(request['data_dir']) != self.data_dir
+                    or Path(request['config_path']) != self.config.path):
+                return None
+            ready = _read_json(work / 'ready.json')
+            if ready.get('token') != token or _read_json(work / 'go.json').get('token') != token:
+                return None
+            current = _read_json(work / 'worker-state.json')
+            tx = status['transaction']
+            if (current.get('target_version') != self.current_version
+                    or current.get('transaction', tx) != tx
+                    or self._desktop_transaction not in {None, tx}):
+                return None
+            if current.get('state') == 'complete' and status['state'] == 'committed':
+                if journal.get('health_verification') != 'live_desktop_attestation':
+                    return None
+                if 'transaction' not in current:
+                    # Released workers did not stamp their result with the transaction.
+                    # Their authenticated desktop proof identifies this exact daemon.
+                    verified = _read_json(work / 'desktop-verification.json')
+                    if (verified.get('token') != token or verified.get('server_pid') != os.getpid()
+                            or verified.get('app_version') != self.current_version
+                            or verified.get('shown') is not True or verified.get('page_ready') is not True):
+                        return None
+                try:
+                    persisted = _read_json(updater.state / 'auto-update-result.json')
+                except FileNotFoundError:
+                    persisted = {}
+                if persisted == current:
+                    return dict(state='complete', transaction=tx, result=dict(current, transaction=tx))
+            if current.get('state') not in {'desktop_check', 'complete'}:
+                return None
+            pid = ready.get('pid')
+            if (work / 'handoff-ready.json').exists():
+                ticket = _read_json(work / 'handoff-ready.json')
+                if ticket.get('token') != token or ticket.get('transaction') != tx:
+                    return None
+                pid = ticket.get('pid')
+                executables = {work / 'desktop-supervisor/PocketMemoryUpdateWorker.exe'}
+            else:
+                executables = {work / 'PocketMemoryUpdateWorker.exe', work / 'installed-runtime/PocketMemory.exe'}
+            identity = process_identity(pid)
+            if not identity or Path(identity['path']) not in executables:
+                return None
+            if self._desktop_started_at is None:
+                self._desktop_started_at = time.monotonic()
+            if time.monotonic() - self._desktop_started_at > 240:
+                return None
+            self._desktop_transaction = tx
+            return dict(state='finalizing', transaction=tx)
+        except (OSError, TypeError, ValueError, KeyError, UpdateError):
+            return None
+
     def _refresh_transaction(self) -> dict:
         """Read the current journal without recovering or mutating live files."""
         if self.install is None:
@@ -521,6 +594,7 @@ class AppUpdateService:
                               config_paths=[self.config.path])
         with self._lock:
             observed = self._state.get('transaction_recovery')
+        journal = None
         try:
             _no_links(updater.journal_path)
             journal = updater._journal()
@@ -534,6 +608,43 @@ class AppUpdateService:
                          (observed.get('transaction') and status.get('transaction') != observed['transaction'])):
             status = {'state': 'invalid', 'detail': '此前待完成事务记录消失或身份改变，不能确认已恢复。',
                       'transaction': observed.get('transaction')}
+        previous = self._state.get('last_result', {})
+        if previous.get('state') == 'complete' and not (
+                status['state'] == 'committed' and status['version'] == self.current_version
+                and previous.get('target_version') == self.current_version
+                and previous.get('transaction') == status['transaction']):
+            # An older result can share the same target version. Only the active
+            # desktop's authenticated session below can correlate an unstamped receipt.
+            self._state.pop('last_result', None)
+        final = self._desktop_finalization(updater, status, journal)
+        if final and not self._failure:
+            with self._lock:
+                self._state.pop('transaction_recovery', None)
+                if final['state'] == 'finalizing':
+                    self._offer = None
+                    self._state.pop('last_result', None)
+                    self._state.update(state='finalizing', has_update=False, can_update=False,
+                                       transaction=final['transaction'], latest_version=self.current_version,
+                                       message='新版已启动，正在完成最后检查。')
+                else:
+                    self._desktop_transaction = self._settled_desktop_transaction = final['transaction']
+                    self._state.update(state='current', has_update=False, can_update=False,
+                                       transaction=final['transaction'], latest_version=self.current_version,
+                                       last_result=final['result'], message='更新已完成，当前版本已就绪。')
+            return status
+        if self._state.get('state') == 'finalizing' and status['state'] == 'committed':
+            status = dict(status, state='invalid', detail='缺少与本次提交一致的桌面完成回执。')
+        # A restored desktop starts before the worker finishes certifying rollback.
+        # A result stored by another attempt is not evidence for this transaction.
+        if status['state'] == 'rolled_back' and not self._failure:
+            try:
+                rollback = _read_json(updater.state / 'auto-update-result.json')
+                if (rollback.get('state') == 'rolled_back' and rollback.get('transaction') == status['transaction']
+                        and rollback.get('target_version') == status['version']):
+                    self._state['last_result'] = rollback
+                    self._pause_failure(update_failure.failure('previous_attempt_failed', 'startup'))
+            except (OSError, TypeError, ValueError, UpdateError):
+                pass
         pending = status['state'] in {'prepared', 'applying', 'pending_health', 'rolling_back', 'invalid'}
         if pending:
             message = ('上次更新尚未完成或仍在收尾，已暂停新的更新。请保留原安装、资料、模型和更新备份；'
@@ -549,7 +660,7 @@ class AppUpdateService:
         else:
             with self._lock:
                 was_pending = self._state.pop('transaction_recovery', None)
-                if was_pending:
+                if was_pending or self._state.get('state') == 'finalizing':
                     self._state.update(state='idle', can_update=False,
                                        message='上次更新事务已结束，请重新检查当前版本。')
         return status
@@ -617,7 +728,7 @@ class AppUpdateService:
 
     def _check_release(self, *, startup_verified_at: float | None = None) -> dict:
         with self._lock:
-            if self._startup_integrity_pending:
+            if self._startup_integrity_pending or self._state.get('state') == 'finalizing':
                 return self.status()
         if self._failure:
             self.refresh_installation_integrity()  # Read-only: no retry of blocked work.

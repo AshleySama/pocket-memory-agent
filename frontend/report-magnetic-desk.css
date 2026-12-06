@@ -1,0 +1,674 @@
+/* Copyright 2026 AshleySama
+ * SPDX-License-Identifier: Apache-2.0
+ * Concept A: Magnetic Canvas Desk (Freeform dot-grid + floating source dock) & Visible Source Audit
+ */
+
+main.desk-mode {
+  background-color: #f4f7f5;
+  background-image: radial-gradient(#c6d4cf 1.15px, transparent 1.15px);
+  background-size: 22px 22px;
+  padding-bottom: 196px;
+}
+
+main.desk-mode > .report-wrap {
+  max-width: 820px;
+  margin-top: 26px;
+  padding: 36px 44px 38px;
+  border-radius: 16px;
+  border: 1px solid #d8e4df;
+  box-shadow: 0 18px 48px rgba(24, 52, 46, 0.07), 0 2px 6px rgba(24, 52, 46, 0.03);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+main.desk-mode > .report-wrap.drag-over {
+  border-color: #1f8a7d;
+  box-shadow: 0 0 0 3px rgba(31, 138, 125, 0.18), 0 22px 54px rgba(24, 52, 46, 0.11);
+}
+
+.magnetic-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.desk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.desk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #eaf4f1;
+  color: #21665d;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.desk-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1f8a7d;
+}
+
+.desk-classic-btn {
+  border: 1px solid #d5e1dd;
+  background: #fff;
+  color: #526863;
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.desk-classic-btn:hover {
+  border-color: #8cb8b0;
+  color: #1e5b53;
+}
+
+.desk-title-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1.5px solid #e3ece8;
+  padding: 6px 0 12px;
+  font-size: 26px;
+  font-weight: 650;
+  color: #1f2e33;
+  background: transparent;
+  outline: none;
+  line-height: 1.4;
+}
+
+.desk-title-input::placeholder {
+  color: #9aaea9;
+  font-weight: 550;
+}
+
+.desk-title-input:focus {
+  border-bottom-color: #26877b;
+}
+
+.desk-drop-zone {
+  min-height: 128px;
+  border: 1.5px dashed #bfd2cb;
+  border-radius: 12px;
+  background: #f9fbfa;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.desk-drop-zone.drag-over {
+  border-color: #1f8a7d;
+  border-style: solid;
+  background: #eef8f5;
+}
+
+.desk-drop-empty {
+  text-align: center;
+  padding: 8px 6px;
+}
+
+.desk-drop-empty b {
+  display: block;
+  font-size: 14.5px;
+  color: #2c4c46;
+  font-weight: 600;
+}
+
+.desk-drop-empty p {
+  margin: 6px auto 0;
+  max-width: 540px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: #69807b;
+}
+
+.desk-value-steps {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 11px;
+  font-size: 11.5px;
+  color: #496c65;
+}
+
+.desk-value-steps span {
+  background: #eef5f2;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
+.desk-dropped-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #5b726d;
+}
+
+.desk-dropped-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.desk-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 8px 6px 11px;
+  border-radius: 9px;
+  background: #fff;
+  border: 1px solid #cde0da;
+  box-shadow: 0 2px 5px rgba(25, 55, 48, 0.04);
+  font-size: 12.5px;
+  color: #243b37;
+}
+
+.desk-chip-kind {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #e6f3ef;
+  color: #1d6d62;
+  flex: none;
+}
+
+.desk-chip-kind.is-doc {
+  background: #edf1fb;
+  color: #355691;
+}
+
+.desk-chip-title {
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.desk-chip-remove {
+  border: 0;
+  background: transparent;
+  color: #7b908b;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.desk-chip-remove:hover {
+  background: #f1f5f4;
+  color: #b43c3c;
+}
+
+.desk-focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.desk-focus-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desk-focus-top label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #35524c;
+  margin: 0;
+}
+
+.desk-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.desk-preset-chip {
+  border: 1px solid #d5e3df;
+  background: #f7faf9;
+  color: #3f635c;
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.desk-preset-chip:hover {
+  border-color: #7ab3a9;
+  background: #eaf5f2;
+}
+
+.desk-focus-textarea {
+  width: 100%;
+  min-height: 74px;
+  max-height: 160px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid #cddbd7;
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #223338;
+  background: #fff;
+}
+
+.desk-focus-textarea:focus {
+  outline: none;
+  border-color: #26877b;
+  box-shadow: 0 0 0 3px rgba(38, 135, 123, 0.11);
+}
+
+.desk-tone-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.desk-tone-row input {
+  width: 100%;
+  height: 36px;
+  padding: 6px 11px;
+  border: 1px solid #d3e0dc;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #25363a;
+  background: #fcfefd;
+}
+
+.desk-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid #e7efec;
+}
+
+.desk-mode-switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: #edf3f1;
+  border: 1px solid #dae5e1;
+}
+
+.desk-mode-btn {
+  border: 0;
+  background: transparent;
+  color: #536b66;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.desk-mode-btn.active {
+  background: #fff;
+  color: #1a5c53;
+  box-shadow: 0 1px 3px rgba(20, 46, 41, 0.09);
+}
+
+.desk-submit-btn {
+  min-height: 40px;
+  padding: 8px 20px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.desk-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b53838;
+}
+
+.desk-error:empty {
+  display: none;
+}
+
+/* Floating Bottom Magnetic Source Dock */
+.magnetic-dock {
+  position: fixed;
+  left: calc(256px + 24px);
+  right: 24px;
+  bottom: 14px;
+  z-index: 25;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 11px 15px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(186, 208, 201, 0.85);
+  box-shadow: 0 14px 36px rgba(21, 46, 41, 0.12);
+}
+
+.magnetic-dock[hidden] {
+  display: none !important;
+}
+
+.dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
+}
+
+.dock-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #31524b;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dock-title small {
+  font-weight: 400;
+  color: #6f8580;
+  font-size: 11.5px;
+}
+
+.dock-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dock-controls input[type="search"] {
+  height: 30px;
+  width: 190px;
+  padding: 4px 10px;
+  border: 1px solid #cfe0db;
+  border-radius: 999px;
+  font-size: 12px;
+  background: #f9fbfa;
+}
+
+.dock-controls select {
+  height: 30px;
+  padding: 3px 8px;
+  border: 1px solid #cfe0db;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #fff;
+}
+
+.dock-cards {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.dock-card {
+  flex: 0 0 206px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid #d8e4e0;
+  background: #fff;
+  cursor: grab;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.dock-card:hover {
+  transform: translateY(-2px);
+  border-color: #7bb5aa;
+}
+
+.dock-card:active {
+  cursor: grabbing;
+}
+
+.dock-card.is-selected {
+  background: #eaf6f2;
+  border-color: #2c8f81;
+}
+
+.dock-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dock-card-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #eef5f3;
+  color: #38665e;
+}
+
+.dock-card-badge.is-doc {
+  background: #eef2fb;
+  color: #3b5a94;
+}
+
+.dock-card-toggle {
+  border: 0;
+  background: #eff5f3;
+  color: #2b685e;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dock-card.is-selected .dock-card-toggle {
+  background: #227c70;
+  color: #fff;
+}
+
+.dock-card b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #223538;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-card small {
+  font-size: 11px;
+  color: #6d827d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Visible Source Check Button & Interactive Appendix Cards */
+#verify-sources {
+  border-color: #9ec7be;
+  color: #1c655c;
+  font-weight: 550;
+}
+
+#verify-sources:not(:disabled):hover {
+  background: #eaf5f2;
+  border-color: #4f9d90;
+}
+
+.report-wrap .appendix article[id^="source-"] {
+  cursor: pointer;
+  padding: 12px 14px;
+  border-radius: 8px;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.report-wrap .appendix article[id^="source-"]:hover,
+.report-wrap .appendix article[id^="source-"]:focus-visible {
+  background: #f2f8f6;
+  outline: 2px solid #2b7f73;
+  outline-offset: 2px;
+}
+
+.report-wrap .appendix article[id^="source-"].is-segment-match {
+  background: #ecf7f3;
+  box-shadow: inset 3px 0 0 #237a6e;
+}
+
+.report-wrap .appendix article[id^="source-"] h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.source-card-open-btn {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #b5d5cd;
+  background: #fff;
+  color: #1f675d;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.source-card-open-btn:hover {
+  background: #e7f4f0;
+}
+
+.segment-verify-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #dce8e4;
+  background: #f8fbfa;
+  color: #466f68;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.segment-verify-btn:hover,
+.segment-verify-btn:focus-visible {
+  opacity: 1;
+  background: #eaf6f2;
+  border-color: #7eb8ad;
+  color: #195d54;
+}
+
+.source-modal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.source-modal-tab {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #c5ddd7;
+  background: #f6faf9;
+  color: #2f5b54;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.source-modal-tab.is-active {
+  background: #1f6f64;
+  border-color: #1f6f64;
+  color: #fff;
+  font-weight: 600;
+}
+
+.dock-collapse-btn {
+  height: 30px;
+  padding: 3px 10px;
+  border: 1px solid #cfe0db;
+  border-radius: 8px;
+  background: #fff;
+  color: #2f5650;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.magnetic-dock.is-collapsed .dock-cards {
+  display: none;
+}
+
+.magnetic-dock.is-collapsed .dock-header {
+  margin-bottom: 0;
+}
+
+@media (max-width: 920px) {
+  .magnetic-dock {
+    left: 14px;
+    right: 14px;
+  }
+  main.desk-mode > .report-wrap {
+    padding: 24px 20px 210px;
+  }
+}
+
+@media (max-width: 760px) {
+  main.desk-mode {
+    padding-bottom: 24px;
+  }
+  main.desk-mode > .report-wrap {
+    padding: 18px 14px 12px;
+  }
+  .magnetic-dock {
+    position: static;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    margin: 8px 14px 24px;
+    box-shadow: 0 6px 20px rgba(21, 46, 41, 0.08);
+  }
+  .desk-title-input {
+    font-size: 21px;
+  }
+  .dock-controls input[type="search"] {
+    width: 120px;
+  }
+  .dock-card {
+    flex-basis: 172px;
+  }
+}

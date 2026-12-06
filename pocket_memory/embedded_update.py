@@ -16,14 +16,13 @@ EMBEDDED_FLAG = '--internal-update-worker'
 
 
 def validate_capability(root: Path, manifest):
-    from .safe_update import _read_json, _verify, validate_manifest, UpdateError
+    from .safe_update import _read_json, validate_manifest, UpdateError
     root = Path(root)
     manifest = validate_manifest(manifest)
     entries = {e['path']: e for e in manifest['files']}
     if CAPABILITY_PATH not in entries:
         raise UpdateError('当前安装没有内置更新能力声明')
-    _verify(root / CAPABILITY_PATH, entries[CAPABILITY_PATH])
-    capability = _read_json(root / CAPABILITY_PATH)
+    capability = _read_json(root / CAPABILITY_PATH, entry=entries[CAPABILITY_PATH])
     capability_schema = capability.get('schema_version')
     fields = {'schema_version', 'executor', 'python_dll'}
     if capability_schema == 2:
@@ -47,7 +46,7 @@ def validate_capability(root: Path, manifest):
 
 
 def verify_runtime(root: Path, manifest=None):
-    from .safe_update import _no_links, _read_json, _verify, UpdateError
+    from .safe_update import _no_links, _read_json, _verify, UpdateError, UpdateValidationError
     from .update_component import WORKER_RELATIVE_PATH, inspect_worker
     root = Path(root)
     _no_links(root)
@@ -71,12 +70,21 @@ def verify_runtime(root: Path, manifest=None):
     if worker['status'] == 'ok':
         if manifest['schema_version'] != 1 or WORKER_RELATIVE_PATH not in entries:
             raise UpdateError('内置更新安装中出现未声明的独立更新组件')
-        _verify(root / WORKER_RELATIVE_PATH, entries[WORKER_RELATIVE_PATH])
-    for relative, entry in entries.items():
-        if relative != WORKER_RELATIVE_PATH or worker['status'] != 'missing':
-            _verify(root / relative, entry)
-    if inspect_worker(root / 'PocketMemory.exe')['status'] != 'ok':
+    # The PE inspector already hashes the same open file it checks. Compare its
+    # digest to the manifest and hash the remaining entries once.
+    main = inspect_worker(root / 'PocketMemory.exe')
+    if main['status'] != 'ok':
         raise UpdateError('主程序不是完整的 Windows 可执行文件')
+    inspected = {'PocketMemory.exe': main, WORKER_RELATIVE_PATH: worker}
+    for relative, entry in entries.items():
+        if relative == CAPABILITY_PATH:  # validate_capability checked these bytes.
+            continue
+        if relative not in inspected:
+            _verify(root / relative, entry)
+        elif inspected[relative]['status'] == 'ok':
+            observed = inspected[relative]
+            if (observed['size'], observed['sha256']) != (entry['size'], entry['sha256']):
+                raise UpdateValidationError('可执行文件与安装清单不一致。', 'integrity_mismatch')
     # Refuse undeclared code/libraries; user data/models outside _internal are not read.
     internal = root / '_internal'
     def enumeration_error(error):
@@ -90,7 +98,7 @@ def verify_runtime(root: Path, manifest=None):
     return manifest
 
 
-def inspect_executor(root: Path) -> dict:
+def _inspect_executor(root: Path):
     from .update_component import inspect_installed_worker
     from .safe_update import UpdateError, _read_json, _no_links
     diagnostic = inspect_installed_worker(root)
@@ -103,33 +111,38 @@ def inspect_executor(root: Path) -> dict:
             _no_links(receipt)
             marked = any(e['path'] == CAPABILITY_PATH for e in _read_json(receipt)['manifest']['files'])
         except (OSError, ValueError, KeyError, TypeError, UpdateError) as exc:
-            return dict(diagnostic, status='invalid_receipt', fallback_error=str(exc))
+            return dict(diagnostic, status='invalid_receipt', fallback_error=str(exc)), None
     if diagnostic['status'] == 'ok' and not marked:
-        return dict(diagnostic, executor='standalone')
+        return dict(diagnostic, executor='standalone'), None
     if diagnostic['status'] not in {'missing', 'ok'}:
-        return diagnostic
+        return diagnostic, None
     try:
         manifest = verify_runtime(root)
     except (OSError, ValueError, KeyError, TypeError, UpdateError) as exc:
         return dict(diagnostic, status='integrity_mismatch' if diagnostic['status'] == 'ok' else diagnostic['status'],
-                    fallback_error=str(exc))
+                    fallback_error=str(exc)), None
     declared = manifest['schema_version'] == 2
     return dict(status='ok', executor='embedded', verification='installed_manifest_full_runtime',
                 path=str(Path(root) / 'PocketMemory.exe'),
                 legacy_component_status='not_required' if declared else diagnostic['status'],
                 verified_files=len(manifest['files']) - (1 if not declared and diagnostic['status'] == 'missing' else 0),
-                message='已完整核验安装，使用主程序内置更新方式。')
+                message='已完整核验安装，使用主程序内置更新方式。'), manifest
+
+
+def inspect_executor(root: Path) -> dict:
+    diagnostic, _ = _inspect_executor(root)
+    return diagnostic
 
 
 def stage_executor(root: Path, work: Path):
     """Return (command prefix, executable), revalidating at handoff time."""
-    from .safe_update import _no_links, _overlap, _verify, _atomic_json, _hash, UpdateError
+    from .safe_update import _no_links, _overlap, _atomic_json, _read_json, _hash, UpdateError
     from .update_component import WORKER_RELATIVE_PATH
     root, work = Path(root), Path(work)
     _no_links(root); _no_links(work)
     if _overlap(root, work):
         raise UpdateError('更新执行副本不能位于安装目录内')
-    diagnostic = inspect_executor(root)
+    diagnostic, manifest = _inspect_executor(root)
     if diagnostic['status'] != 'ok':
         raise UpdateError('更新执行器校验失败：' + diagnostic['status'])
     if diagnostic['executor'] == 'standalone':
@@ -142,7 +155,6 @@ def stage_executor(root: Path, work: Path):
         if _hash(target) != diagnostic['sha256']:
             raise UpdateError('自动更新组件复制校验失败')
         return [str(target)], target
-    manifest = verify_runtime(root)
     entries = [e for e in manifest['files'] if e['path'] != WORKER_RELATIVE_PATH]
     required_bytes = sum(e['size'] for e in entries)
     if shutil.disk_usage(work).free < required_bytes + 64 * 1024 * 1024:
@@ -154,12 +166,14 @@ def stage_executor(root: Path, work: Path):
         target = snapshot / entry['path']
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / entry['path'], target)
-        _verify(target, entry)
+    verify_runtime(snapshot, manifest)
+    receipt = {'schema_version': 1, 'app_id': 'pocket-memory', 'version': manifest['version'],
+               'data_schema_id': manifest['data_compat']['target_schema_id'], 'manifest': manifest}
     (snapshot / '.pocket-memory-update').mkdir()
-    _atomic_json(snapshot / '.pocket-memory-update/installed.json', {
-        'schema_version': 1, 'app_id': 'pocket-memory', 'version': manifest['version'],
-        'data_schema_id': manifest['data_compat']['target_schema_id'], 'manifest': manifest})
-    verify_runtime(snapshot)
+    receipt_path = snapshot / '.pocket-memory-update/installed.json'
+    _atomic_json(receipt_path, receipt)
+    if _read_json(receipt_path) != receipt:
+        raise UpdateError('更新执行副本与已核验的安装清单不一致')
     target = snapshot / 'PocketMemory.exe'
     return [str(target), EMBEDDED_FLAG], target
 
@@ -188,5 +202,7 @@ def main(argv=None):
             or _overlap(snapshot, Path(request['install_dir']))
             or _overlap(snapshot, Path(request['data_dir']))):
         raise UpdateError('内置更新必须使用安装目录外的独立运行副本')
-    verify_runtime(snapshot)
+    manifest = verify_runtime(Path(request['install_dir']))
+    if verify_runtime(snapshot) != manifest:
+        raise UpdateError('更新执行副本与已核验的安装清单不一致')
     return worker_main(args)

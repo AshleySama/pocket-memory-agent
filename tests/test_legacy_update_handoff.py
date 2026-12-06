@@ -159,5 +159,150 @@ class LegacyHandoffTests(unittest.TestCase):
             h.load_handoff(self.path)
 
 
+def _minimal_pe64(tag: bytes = b'v111') -> bytes:
+    dos = b'MZ' + b'\x00' * 58 + (64).to_bytes(4, 'little')
+    coff = b'PE\0\0' + (0x8664).to_bytes(2, 'little') + b'\x00' * 14 + (112).to_bytes(2, 'little') + b'\x00\x00'
+    opt = b'\x0b\x02' + b'\x00' * 110
+    return dos + coff + opt + tag
+
+
+class EmbeddedUpdateEntryTests(unittest.TestCase):
+    def setUp(self):
+        from pocket_memory import embedded_update as eu
+        import scripts.update_worker as uw
+        self.eu = eu
+        self.uw = uw
+        self.temp = tempfile.TemporaryDirectory(prefix='pm-embedded-update-')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.install = self.base / 'install'
+        self.work = self.base / 'PocketMemory-update-v2'
+        self.data = self.base / 'library'
+        self.config_path = self.base / 'profile/config.json'
+        write(self.data / 'notes.txt', b'keep-user-notes')
+        write(self.config_path, {'data_dir': str(self.data)})
+        (self.work / 'source').mkdir(parents=True, exist_ok=True)
+
+        capability_bytes = json.dumps({
+            'schema_version': 2,
+            'executor': 'main-exe-v1',
+            'python_dll': 'python311.dll',
+            'manifest_schemas': [1, 2],
+        }).encode('utf-8')
+        self.files = {
+            'PocketMemory.exe': _minimal_pe64(b'1.1.1-main'),
+            '_internal/base_library.zip': b'PK\x05\x06' + b'\x00' * 18,
+            '_internal/python311.dll': b'py311-runtime-dll',
+            '_internal/update-runtime.json': capability_bytes,
+        }
+        for rel, content in self.files.items():
+            write(self.install / rel, content)
+        self.manifest = {
+            'schema_version': 2,
+            'app_id': 'pocket-memory',
+            'kind': 'program-update',
+            'version': '1.1.1',
+            'update_executor': 'main-exe-v1',
+            'files': [entry(p, v) for p, v in sorted(self.files.items())],
+            'model_requirements': [entry('Qwen3-4B/model.gguf', b'keep-model')],
+            'data_compat': {
+                'accepted_schema_ids': ['legacy-unversioned'],
+                'target_schema_id': 'legacy-unversioned',
+                'migration': 'none',
+            },
+        }
+        self.receipt = {
+            'schema_version': 1,
+            'app_id': 'pocket-memory',
+            'version': '1.1.1',
+            'data_schema_id': 'legacy-unversioned',
+            'manifest': self.manifest,
+        }
+        write(self.install / '.pocket-memory-update/installed.json', self.receipt)
+        self.request = {
+            'schema_version': 1,
+            'install_dir': str(self.install),
+            'data_dir': str(self.data),
+            'config_path': str(self.config_path),
+            'source_dir': str(self.work / 'source'),
+            'target_version': '1.1.2',
+            'parent_pid': 201,
+            'launcher_pid': 202,
+            'port': 18765,
+            'health_token': 'f' * 64,
+            'local_app_data': str(self.base / 'local'),
+            'debug': False,
+        }
+        self.req_path = self.work / 'request.json'
+        write(self.req_path, self.request)
+
+    def test_stage_executor_and_embedded_entry_verify_v2_manifest_and_forward_request(self):
+        cmd, staged_exe = self.eu.stage_executor(self.install, self.work)
+        snapshot = self.work / 'installed-runtime'
+        self.assertEqual(cmd, [str(snapshot / 'PocketMemory.exe'), self.eu.EMBEDDED_FLAG])
+        self.assertEqual(staged_exe, snapshot / 'PocketMemory.exe')
+
+        with mock.patch.object(self.eu.sys, 'frozen', True, create=True), \
+             mock.patch.object(self.eu.sys, 'executable', str(staged_exe)), \
+             mock.patch.object(self.eu.sys, '_MEIPASS', str(snapshot / '_internal'), create=True), \
+             mock.patch.object(self.uw, 'main', return_value=0) as worker_main:
+            rc = self.eu.main(['--request', str(self.req_path)])
+        self.assertEqual(rc, 0)
+        worker_main.assert_called_once_with(['--request', str(self.req_path)])
+
+    def test_embedded_entry_rejects_snapshot_manifest_mismatch_against_install(self):
+        _, staged_exe = self.eu.stage_executor(self.install, self.work)
+        snapshot = self.work / 'installed-runtime'
+        alt_exe = _minimal_pe64(b'different-build')
+        write(snapshot / 'PocketMemory.exe', alt_exe)
+        alt_files = dict(self.files, **{'PocketMemory.exe': alt_exe})
+        alt_manifest = dict(
+            self.manifest,
+            version='1.1.0',
+            files=[entry(p, v) for p, v in sorted(alt_files.items())],
+        )
+        write(
+            snapshot / '.pocket-memory-update/installed.json',
+            dict(self.receipt, version='1.1.0', manifest=alt_manifest),
+        )
+        with mock.patch.object(self.eu.sys, 'frozen', True, create=True), \
+             mock.patch.object(self.eu.sys, 'executable', str(staged_exe)), \
+             mock.patch.object(self.eu.sys, '_MEIPASS', str(snapshot / '_internal'), create=True), \
+             mock.patch.object(self.uw, 'main') as worker_main:
+            with self.assertRaisesRegex(h.UpdateError, '更新执行副本与已核验的安装清单不一致'):
+                self.eu.main(['--request', str(self.req_path)])
+            worker_main.assert_not_called()
+
+    def test_embedded_entry_rejects_tampered_files_or_invalid_runtime_context(self):
+        _, staged_exe = self.eu.stage_executor(self.install, self.work)
+        snapshot = self.work / 'installed-runtime'
+
+        # Non-frozen context rejected
+        with mock.patch.object(self.eu.sys, 'frozen', False, create=True), \
+             mock.patch.object(self.uw, 'main') as worker_main:
+            with self.assertRaises(h.UpdateError):
+                self.eu.main(['--request', str(self.req_path)])
+            worker_main.assert_not_called()
+
+        # Wrong executable location (inside install_dir instead of installed-runtime) rejected
+        with mock.patch.object(self.eu.sys, 'frozen', True, create=True), \
+             mock.patch.object(self.eu.sys, 'executable', str(self.install / 'PocketMemory.exe')), \
+             mock.patch.object(self.eu.sys, '_MEIPASS', str(self.install / '_internal'), create=True), \
+             mock.patch.object(self.uw, 'main') as worker_main:
+            with self.assertRaises(h.UpdateError):
+                self.eu.main(['--request', str(self.req_path)])
+            worker_main.assert_not_called()
+
+        # Tampered library file inside snapshot rejected
+        write(snapshot / '_internal/python311.dll', b'corrupted-dll')
+        with mock.patch.object(self.eu.sys, 'frozen', True, create=True), \
+             mock.patch.object(self.eu.sys, 'executable', str(staged_exe)), \
+             mock.patch.object(self.eu.sys, '_MEIPASS', str(snapshot / '_internal'), create=True), \
+             mock.patch.object(self.uw, 'main') as worker_main:
+            with self.assertRaises(h.UpdateError):
+                self.eu.main(['--request', str(self.req_path)])
+            worker_main.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -27,6 +27,7 @@ if not getattr(sys, "frozen", False):
 from pocket_memory.safe_update import (STATE_DIR, SafeUpdater, UpdateError, _absolute,
     _atomic_json, _no_links, _overlap, _read_json, running_install_processes)
 from pocket_memory.app_updates import version_key, _NoRedirect
+from pocket_memory.update_trace import stage as trace_stage
 
 
 def load_request(path: Path) -> dict:
@@ -390,8 +391,11 @@ def run_worker(request_path: Path) -> dict:
     work, install = request_path.parent, Path(request["install_dir"])
     updater = SafeUpdater(install, protected_data_dirs=[request["data_dir"]], config_paths=[request["config_path"]])
     updater._protect([updater.state])
+    transaction = None
     def state(name, message, *, persist=False):
         value = {"state": name, "message": message, "target_version": request["target_version"]}
+        if transaction:
+            value["transaction"] = transaction
         _atomic_json(work / "worker-state.json", value)
         if persist:
             updater.state.mkdir(exist_ok=True)
@@ -407,7 +411,8 @@ def run_worker(request_path: Path) -> dict:
         raise UpdateError("Invalid application handoff token")
     state("waiting_exit", "正在等待当前程序完成保存并退出。")
     try:
-        wait_for_old_exit(request)
+        with trace_stage(work, "worker", "waiting_exit"):
+            wait_for_old_exit(request)
     except Exception as exc:
         return state("error", str(exc), persist=True)
     probe, desktop, applied = None, None, False
@@ -418,31 +423,37 @@ def run_worker(request_path: Path) -> dict:
         if prior["state"] == "pending_health":
             return state("recovery_required", "此前更新尚待健康确认；本次未覆盖、未冒充回退，也未启动未确认的新程序。", persist=True)
         state("applying", "正在安全替换程序，原程序保留在备份中。")
-        result = updater.apply(Path(request["source_dir"]))
+        with trace_stage(work, "worker", "apply"):
+            result = updater.apply(Path(request["source_dir"]))
+        transaction = result["transaction"]
         applied = result["state"] == "pending_health"
         state("health_check", "正在启动新程序并自动检查版本与资料路径。")
-        probe = spawn_application(request, work, probe=True)
-        verify_health(request, probe)
-        stop_owned_probe(request, probe)
+        with trace_stage(work, "worker", "health_check"):
+            probe = spawn_application(request, work, probe=True)
+            verify_health(request, probe)
+            stop_owned_probe(request, probe)
         probe = None
         state('desktop_check', '正在重新打开桌面窗口，等待页面和资料加载完成。')
-        desktop = spawn_application(request, work, desktop=True)
-        identity = verify_desktop(request, desktop, work)
-        updater.commit("桌面窗口已显示、资料页面加载完成；随机令牌、版本、双进程及资料和配置路径一致。",
-                       desktop_pids=[identity['pid'], identity['server_pid']])
+        with trace_stage(work, "worker", "desktop_check"):
+            desktop = spawn_application(request, work, desktop=True)
+            identity = verify_desktop(request, desktop, work)
+        with trace_stage(work, "worker", "commit"):
+            updater.commit("桌面窗口已显示、资料页面加载完成；随机令牌、版本、双进程及资料和配置路径一致。",
+                           desktop_pids=[identity['pid'], identity['server_pid']])
         return state("complete", "程序更新完成，已自动重新打开。", persist=True)
     except Exception as exc:
         try:
-            stop_owned_probe(request, probe)
-            stop_owned_desktop(request, desktop)
-            if applied:
-                restored = updater.rollback()
-            else:
-                restored = updater.recover()
-            if restored["state"] == "pending_health":
-                return state("recovery_required", f"更新未完成：{exc}。现有待确认事务已保留，未宣称回退。", persist=True)
-            restored_process = spawn_application(request, work)
-            verify_restored_desktop(request, restored_process, work, old_version)
+            with trace_stage(work, "worker", "rollback"):
+                stop_owned_probe(request, probe)
+                stop_owned_desktop(request, desktop)
+                if applied:
+                    restored = updater.rollback()
+                else:
+                    restored = updater.recover()
+                if restored["state"] == "pending_health":
+                    return state("recovery_required", f"更新未完成：{exc}。现有待确认事务已保留，未宣称回退。", persist=True)
+                restored_process = spawn_application(request, work)
+                verify_restored_desktop(request, restored_process, work, old_version)
         except Exception as recovery:
             return state("recovery_required", f"更新失败：{exc}；自动恢复未完成：{recovery}。备份已保留。", persist=True)
         if restored["state"] == "rolled_back":
@@ -500,23 +511,26 @@ def finalize_existing(request_path: Path) -> dict:
     try:
         updater.begin_desktop_confirmation(marker['transaction'], request['target_version'])
         state('desktop_check', '正在重新打开桌面窗口，等待资料页面加载完成。')
-        desktop = spawn_application(request, work, desktop=True)
-        identity = verify_desktop(request, desktop, work)
-        updater.commit('首次升级交接：原生桌面已显示、资料页面加载完成，版本和资料配置身份一致。',
-                       desktop_pids=[identity['pid'], identity['server_pid']])
+        with trace_stage(work, "worker", "desktop_check"):
+            desktop = spawn_application(request, work, desktop=True)
+            identity = verify_desktop(request, desktop, work)
+        with trace_stage(work, "worker", "commit"):
+            updater.commit('首次升级交接：原生桌面已显示、资料页面加载完成，版本和资料配置身份一致。',
+                           desktop_pids=[identity['pid'], identity['server_pid']])
         return state('complete', '程序更新完成，已自动重新打开桌面窗口。')
     except Exception as exc:
         try:
-            stop_owned_desktop(request, desktop)
-            current = updater._journal()
-            if current['transaction'] != marker['transaction']:
-                raise UpdateError('事务已变化，未触碰其他更新。')
-            restored = updater.rollback()
-            if restored['state'] != 'rolled_back':
-                raise UpdateError('未完成原程序恢复。')
-            process = spawn_application(request, work)
-            verify_restored_desktop(request, process, work, handoff['old_version'])
-            return state('rolled_back', f'新版本桌面未就绪，已自动恢复并打开原程序。原因：{exc}')
+            with trace_stage(work, "worker", "rollback"):
+                stop_owned_desktop(request, desktop)
+                current = updater._journal()
+                if current['transaction'] != marker['transaction']:
+                    raise UpdateError('事务已变化，未触碰其他更新。')
+                restored = updater.rollback()
+                if restored['state'] != 'rolled_back':
+                    raise UpdateError('未完成原程序恢复。')
+                process = spawn_application(request, work)
+                verify_restored_desktop(request, process, work, handoff['old_version'])
+                return state('rolled_back', f'新版本桌面未就绪，已自动恢复并打开原程序。原因：{exc}')
         except Exception as recovery:
             return state('recovery_required', f'桌面启动失败：{exc}；恢复尚未完成：{recovery}。备份已保留。')
 

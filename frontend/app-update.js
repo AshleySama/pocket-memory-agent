@@ -7,9 +7,9 @@
   const $ = selector => document.querySelector(selector);
   const hooks = window.PocketMemoryUpdateHooks;
   if (!hooks || !$('#app-update-panel')) return;
-  const ACTIVE = new Set(['downloading', 'verifying', 'ready', 'restarting']);
+  const ACTIVE = new Set(['downloading', 'verifying', 'ready', 'restarting', 'finalizing']);
   const FAILED_RESULTS = new Set(['rolled_back', 'not_updated', 'error', 'recovery_required']);
-  const LABELS = {preview: '待检查', idle: '待检查', installation_check: '安装核验中', checking: '检查中', unpublished: '尚未发布', available: '可更新', current: '无需更新', unavailable: '连接未完成', downloading: '下载中', verifying: '校验中', ready: '准备就绪', restarting: '正在重启', error: '未完成'};
+  const LABELS = {preview: '待检查', idle: '待检查', installation_check: '安装核验中', checking: '检查中', unpublished: '尚未发布', available: '可更新', current: '无需更新', unavailable: '连接未完成', downloading: '下载中', verifying: '校验中', ready: '准备就绪', restarting: '正在重启', finalizing: '最后检查中', error: '未完成'};
   const RESUME_KEY = 'pocket-memory-update-resume-v1';
   const DISMISS_KEY = 'pocket-memory-update-dismissed-version';
   const UPDATE_CONTROLS = '#app-update-panel, #settings-dialog .dialog-header, #settings-button, #app-update-notice, [data-tab-target="app-update"]';
@@ -160,7 +160,7 @@
       $('#app-update-progress-text').textContent = `${value}%${info.downloaded_bytes ? ` · ${size(info.downloaded_bytes)} / ${size(info.package_bytes)}` : ''}`;
     } else {
       progress.removeAttribute('value');
-      $('#app-update-progress-text').textContent = preparing ? '保存完成后开始更新' : state === 'restarting' || disconnected ? '更新后自动重新打开' : state === 'verifying' ? '正在核对更新包' : '正在准备，请稍候';
+      $('#app-update-progress-text').textContent = preparing ? '保存完成后开始更新' : state === 'finalizing' ? '完成后将自动刷新' : state === 'restarting' || disconnected ? '更新后自动重新打开' : state === 'verifying' ? '正在核对更新包' : '正在准备，请稍候';
     }
     const installVisible = info?.has_update === true && info?.preview !== true;
     $('#app-update-start').hidden = !installVisible;
@@ -198,18 +198,23 @@
       && data.last_result?.state === 'complete'
       && version(data.last_result.target_version) === version(data.current_version);
     if (resume?.phase === 'complete') {
-      const confirmed = confirmedSuccess && version(data.current_version) === version(resume.installed);
+      const confirmed = confirmedSuccess && version(data.current_version) === version(resume.installed)
+        && (!resume.transaction || data.last_result.transaction === resume.transaction);
       const installed = resume.installed;
       resume = null; store(RESUME_KEY, null);
       if (confirmed && typeof window.showToast === 'function') window.showToast('软件已更新', `当前版本 v${installed}，可以继续使用。`);
       return false;
     }
     if (resume?.phase !== 'waiting') return false;
+    if (data.state === 'finalizing' && data.transaction && !resume.transaction && resume.target === version(data.current_version)) {
+      resume.transaction = data.transaction;
+      store(RESUME_KEY, resume);
+    }
     const now = version(data.current_version);
     const failedResult = data.state === 'error' || data.retry_blocked === true || Boolean(data.transaction_recovery)
       || (data.installation_integrity && !['ok','not_applicable'].includes(data.installation_integrity.status))
       || data.recovery?.action === 'replace_full_installation' || FAILED_RESULTS.has(data.last_result?.state);
-    if (now && resume.previous && now !== resume.previous && (!resume.target || now === resume.target) && !failedResult && confirmedSuccess) {
+    if (now && resume.previous && now !== resume.previous && (!resume.target || now === resume.target) && !failedResult && confirmedSuccess && (!resume.transaction || data.last_result.transaction === resume.transaction)) {
       resume = {...resume, phase: 'complete', installed: now};
       store(RESUME_KEY, resume);
       location.replace(safeAddress(resume.address));
@@ -231,9 +236,12 @@
     info = data;
     if (data.state === 'current' || ACTIVE.has(data.state)) failedInstallTarget = '';
     if (ACTIVE.has(data.state)) {
+      if (data.state === 'finalizing') { disconnected = false; connectionSince = 0; }
       starting = false;
       setLocked(true);
-      rememberRestart();
+      if (data.state !== 'finalizing') rememberRestart();
+    } else if (data.state === 'current' && !resume) {
+      starting = false; disconnected = false; setLocked(false);
     } else if (data.state === 'error') {
       starting = false; disconnected = false; connectionSince = 0;
       setLocked(false); resume = null; store(RESUME_KEY, null);

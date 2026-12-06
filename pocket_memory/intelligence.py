@@ -123,17 +123,39 @@ class LlamaCppTextEngine:
         self,
         model_path: Path | None = None,
         n_ctx: int = DEFAULT_CONTEXT_TOKENS,
-        n_threads: int = 4,
-        n_gpu_layers: int = 0,
+        n_threads: int | None = None,
+        n_gpu_layers: int | None = None,
+        performance_mode: str = "auto",
+        ai_provider: str = "local",
+        remote_base_url: str = "",
+        remote_model_name: str = "",
+        remote_api_key: str = "",
     ) -> None:
+        from pocket_memory.hardware_profile import resolve_hardware_profile
+        from pocket_memory.remote_llm import PROVIDER_PRESETS, normalize_ai_provider
+        profile = resolve_hardware_profile(performance_mode)
+        self.hardware_profile = profile
         self.model_path = (model_path or resolve_model_path(None)).resolve()
         self.n_ctx = n_ctx
-        self.n_threads = n_threads
-        self.n_gpu_layers = n_gpu_layers
+        self.n_threads = profile.llm_threads if n_threads is None else n_threads
+        self.n_threads_batch = profile.llm_threads_batch if n_threads is None else max(n_threads, profile.llm_threads_batch)
+        self.n_batch = profile.llm_n_batch
+        self.n_gpu_layers = profile.llm_n_gpu_layers if n_gpu_layers is None else n_gpu_layers
+        self.ai_provider = normalize_ai_provider(ai_provider)
+        preset = PROVIDER_PRESETS[self.ai_provider]
+        self.remote_base_url = str(remote_base_url or preset["base_url"]).strip()
+        self.remote_model_name = str(remote_model_name or preset["default_model"]).strip()
+        self.remote_api_key = str(remote_api_key or "").strip()
         self._llm = None
         self._error: str | None = None
         self._lock = threading.RLock()
         self._last_used_at: float = 0.0  # 模型最后使用时间（单调时钟）
+
+    @property
+    def active_engine_identity(self) -> str:
+        if self.ai_provider == "local":
+            return f"local:{self.model_path}"
+        return f"remote:{self.ai_provider}:{self.remote_base_url}:{self.remote_model_name}"
 
     @property
     def available(self) -> bool:
@@ -163,6 +185,54 @@ class LlamaCppTextEngine:
             self.model_path = model_path.resolve()
             self._error = None  # 清除旧错误状态，允许重新加载
             logger.info("已切换模型路径: %s", self.model_path.name)
+
+    def set_performance_mode(self, mode: str) -> dict:
+        """动态切换硬件性能档位；若线程或 GPU 层参数改变，安全卸载以便下次按新档位加载。"""
+        from pocket_memory.hardware_profile import resolve_hardware_profile
+        profile = resolve_hardware_profile(mode)
+        with self._lock:
+            changed = (
+                self.n_threads != profile.llm_threads
+                or self.n_threads_batch != profile.llm_threads_batch
+                or self.n_batch != profile.llm_n_batch
+                or self.n_gpu_layers != profile.llm_n_gpu_layers
+            )
+            self.hardware_profile = profile
+            self.n_threads = profile.llm_threads
+            self.n_threads_batch = profile.llm_threads_batch
+            self.n_batch = profile.llm_n_batch
+            self.n_gpu_layers = profile.llm_n_gpu_layers
+            if changed and self._llm is not None:
+                logger.info("性能档位切换为 %s，释放旧实例以便按新参数加载", profile.mode)
+                self._llm = None
+                self._last_used_at = 0.0
+        return profile.as_dict()
+
+    def configure_provider(
+        self,
+        *,
+        provider: str,
+        base_url: str = "",
+        model_name: str = "",
+        api_key: str | None = None,
+    ) -> dict:
+        """动态切换本机离线引擎与增强大模型模式。"""
+        from pocket_memory.remote_llm import PROVIDER_PRESETS, normalize_ai_provider
+        clean_provider = normalize_ai_provider(provider)
+        preset = PROVIDER_PRESETS[clean_provider]
+        with self._lock:
+            if self._llm is not None:
+                logger.info("切换智能引擎模式 (%s -> %s)，释放旧实例", self.ai_provider, clean_provider)
+                self._llm = None
+                self._last_used_at = 0.0
+            self.ai_provider = clean_provider
+            if clean_provider != "local":
+                self.remote_base_url = str(base_url or preset["base_url"]).strip()
+                self.remote_model_name = str(model_name or preset["default_model"]).strip()
+            if api_key is not None:
+                self.remote_api_key = str(api_key).strip()
+            self._error = None
+        return self.runtime_status()
 
     def unload_if_idle(self, idle_threshold_seconds: float) -> bool:
         """若模型空闲超过阈值则卸载。返回是否执行了卸载。"""
@@ -198,16 +268,55 @@ class LlamaCppTextEngine:
 
     def runtime_status(self) -> dict:
         """Return availability without loading multi-gigabyte model weights."""
+        from pocket_memory.remote_llm import PROVIDER_PRESETS
+        hw = self.hardware_profile.as_dict() if hasattr(self, "hardware_profile") else {}
+        preset = PROVIDER_PRESETS.get(self.ai_provider, PROVIDER_PRESETS["local"])
+        provider_meta = {
+            "ai_provider": self.ai_provider,
+            "ai_provider_label": preset["label"],
+            "is_remote": self.ai_provider != "local",
+            "is_local_only": bool(preset.get("is_local_only", self.ai_provider == "local")),
+            "remote_model_name": self.remote_model_name,
+        }
+        if self.ai_provider != "local":
+            if not self.remote_base_url or not self.remote_model_name:
+                return {
+                    "available": False,
+                    "reason": "请先在「设置 → 智能」填写外部模型服务地址与模型名称。",
+                    "model_loaded": False,
+                    "can_retry": False,
+                    "hardware_profile": hw,
+                    **provider_meta,
+                }
+            if preset.get("requires_key") and not self.remote_api_key:
+                return {
+                    "available": False,
+                    "reason": f"请先在「设置 → 智能」填写 {preset['label']} 的 API 密钥。",
+                    "model_loaded": False,
+                    "can_retry": False,
+                    "hardware_profile": hw,
+                    **provider_meta,
+                }
+            return {
+                "available": True,
+                "reason": "",
+                "model_loaded": self._llm is not None,
+                "can_retry": False,
+                "hardware_profile": hw,
+                **provider_meta,
+            }
         if self._llm is not None:
-            return {"available": True, "reason": "", "model_loaded": True, "can_retry": False}
+            return {"available": True, "reason": "", "model_loaded": True, "can_retry": False, "hardware_profile": hw, **provider_meta}
         if self._error:
-            return {"available": False, "reason": self._error, "model_loaded": False, "can_retry": True}
+            return {"available": False, "reason": self._error, "model_loaded": False, "can_retry": True, "hardware_profile": hw, **provider_meta}
         if not self.model_path.is_file():
             return {
                 "available": False,
-                "reason": "模型文件未找到。请确认已完整解压安装包，再重新加载。",
+                "reason": "尚未准备本地深度总结模型。可在「设置 → 智能」一键后台准备，或连接增强大模型。",
                 "model_loaded": False,
                 "can_retry": True,
+                "hardware_profile": hw,
+                **provider_meta,
             }
         try:
             import llama_cpp  # noqa: F401
@@ -216,8 +325,10 @@ class LlamaCppTextEngine:
                 "available": False,
                 "reason": f"未安装 llama-cpp-python: {exc}",
                 "model_loaded": False,
+                "hardware_profile": hw,
+                **provider_meta,
             }
-        return {"available": True, "reason": "", "model_loaded": False}
+        return {"available": True, "reason": "", "model_loaded": False, "hardware_profile": hw, **provider_meta}
 
     def retry_load(self) -> bool:
         """Only an explicit user action clears a remembered load failure."""
@@ -1004,6 +1115,24 @@ class LlamaCppTextEngine:
         with self._lock:
             if self._llm is not None or self._error is not None:
                 return
+            if self.ai_provider != "local":
+                from pocket_memory.remote_llm import PROVIDER_PRESETS, RemoteOpenAICompatibleLLM
+                preset = PROVIDER_PRESETS.get(self.ai_provider, PROVIDER_PRESETS["custom"])
+                if not self.remote_base_url or not self.remote_model_name:
+                    self._error = "请先在「设置 → 智能」填写外部模型服务地址与模型名称。"
+                    return
+                if preset.get("requires_key") and not self.remote_api_key:
+                    self._error = f"请先填写 {preset['label']} 的 API 密钥。"
+                    return
+                self._llm = RemoteOpenAICompatibleLLM(
+                    provider=self.ai_provider,
+                    base_url=self.remote_base_url,
+                    model_name=self.remote_model_name,
+                    api_key=self.remote_api_key,
+                )
+                self._last_used_at = time.monotonic()
+                logger.info("已启用增强大模型连接: provider=%s model=%s", self.ai_provider, self.remote_model_name)
+                return
             try:
                 preflight = inspect_model_file(self.model_path)
             except ModelFileError as exc:
@@ -1016,7 +1145,7 @@ class LlamaCppTextEngine:
                 self._error = f"未安装 llama-cpp-python: {exc}"
                 logger.info("LlamaCpp unavailable: %s", self._error)
                 return
-            def create_llm(*, use_mlock: bool, use_mmap: bool) -> Any:
+            def create_llm(*, use_mlock: bool, use_mmap: bool, gpu_layers: int) -> Any:
                 from pocket_memory.request_cancel import create_llama
                 # The daemon already writes stderr to its local server log.
                 # Only construction is verbose, so native file/allocator errors
@@ -1026,7 +1155,9 @@ class LlamaCppTextEngine:
                         model_path=str(self.model_path),
                         n_ctx=self.n_ctx,
                         n_threads=self.n_threads,
-                        n_gpu_layers=self.n_gpu_layers,
+                        n_threads_batch=getattr(self, "n_threads_batch", self.n_threads),
+                        n_batch=getattr(self, "n_batch", 512),
+                        n_gpu_layers=gpu_layers,
                         verbose=True,
                         use_mlock=use_mlock,
                         use_mmap=use_mmap,
@@ -1041,25 +1172,33 @@ class LlamaCppTextEngine:
 
             # Some enterprise endpoint tools block memory-mapping a large GGUF in
             # a managed/download directory. Keep mmap for the fast path, then use
-            # direct file reads as the final compatibility fallback.
-            load_attempts = (
-                (True, True, "锁页内存映射"),
-                (False, True, "普通内存映射"),
-                (False, False, "非内存映射"),
-            )
+            # direct file reads as the final compatibility fallback. If GPU offload
+            # was requested on a low-VRAM device, automatically fall back to CPU (0).
+            gpu_candidates = [self.n_gpu_layers, 0] if self.n_gpu_layers != 0 else [0]
+            load_attempts = [
+                (use_mlock, use_mmap, gpu_l, f"{label}(gpu={gpu_l})" if gpu_l != 0 else label)
+                for gpu_l in gpu_candidates
+                for use_mlock, use_mmap, label in (
+                    (True, True, "锁页内存映射"),
+                    (False, True, "普通内存映射"),
+                    (False, False, "非内存映射"),
+                )
+            ]
             # Keep text, not exception/traceback objects that can retain a
             # partially constructed native model between fallback attempts.
             load_errors: list[str] = []
-            for use_mlock, use_mmap, label in load_attempts:
+            for use_mlock, use_mmap, gpu_l, label in load_attempts:
                 logger.info("model_load_attempt %s", json.dumps({
                     "mode": label, "file": preflight, "memory_before": memory_snapshot(),
                     "n_ctx": self.n_ctx, "n_threads": self.n_threads,
-                    "n_gpu_layers": self.n_gpu_layers,
+                    "n_threads_batch": getattr(self, "n_threads_batch", self.n_threads),
+                    "n_gpu_layers": gpu_l,
                 }, ensure_ascii=False))
                 try:
                     metric('model.load_attempts')
                     with span('model.load'):
-                        self._llm = create_llm(use_mlock=use_mlock, use_mmap=use_mmap)
+                        self._llm = create_llm(use_mlock=use_mlock, use_mmap=use_mmap, gpu_layers=gpu_l)
+                    self.n_gpu_layers = gpu_l
                     metric('model.load_successes')
                     break
                 except Exception as exc:
@@ -1297,6 +1436,28 @@ class IntelligenceService:
         if not model_path.is_file():
             raise FileNotFoundError(f"模型文件不存在: {model_rel}")
         self.engine.switch_model(model_path)
+
+    def set_performance_mode(self, mode: str) -> dict:
+        """切换性能模式并返回生效硬件配置。"""
+        setter = getattr(self.engine, "set_performance_mode", None)
+        if callable(setter):
+            return dict(setter(mode))
+        from pocket_memory.hardware_profile import resolve_hardware_profile
+        return resolve_hardware_profile(mode).as_dict()
+
+    def configure_provider(
+        self,
+        *,
+        provider: str,
+        base_url: str = "",
+        model_name: str = "",
+        api_key: str | None = None,
+    ) -> dict:
+        """切换本机私密模式或增强大模型模式。"""
+        setter = getattr(self.engine, "configure_provider", None)
+        if callable(setter):
+            return dict(setter(provider=provider, base_url=base_url, model_name=model_name, api_key=api_key))
+        return self.status()
 
     def rewrite_query(self, question: str) -> list[str]:
         """用 LLM 改写查询，返回扩展词列表。模型未加载或失败时返回空列表。"""

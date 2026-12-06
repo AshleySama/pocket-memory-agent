@@ -4,6 +4,8 @@
 import difflib
 import json
 import re
+import sqlite3
+import unicodedata
 from ..citation_display import display_claims
 from .question_plan import number
 
@@ -69,6 +71,118 @@ def names_action(text, name):
     # The shorter spoken verb must follow an auxiliary and end a clause.
     return bool(name and (name in text or (len(name)==2 and re.search(
         r'(?:要|该|应|需)' + re.escape(name[-1]) + r'(?:[，,。；;？?!！]|$)', text))))
+
+
+_ASK_BOTH = re.compile(
+    r'(?P<ordinary>[^?!。;]+?)[?,;。]\s*(?:如果|如遇|若遇|若|碰上|遇到)(?:那天|当天|当日|该日)?'
+    r'(?P<condition>[\u3400-\u9fff]{2,18}?)[,]?'
+    r'(?:期限|截止时间|时间)?(?:改到|改为|延至|顺延到|又|最晚|最迟)?'
+    r'(?:什么时候|何时|几点|怎么算)(?P<exception_action>[\u3400-\u9fff]{0,6})[?。]*$')
+_SOURCE_OBJECT = re.compile(r'^(?P<object>[\w·]{3,28}?)(?:应在|须在|应于|须于|在|自|于)')
+_EXTERNAL_RULE = re.compile(r'详见|参照|参见|另有|另行规定|修订|补充规定|废止|另见|附录|附件|《|\[\[')
+_SHORT_ACTION = {'归还': '还', '退还': '还', '提交': '交'}
+
+
+def _time_question_binds(first, subject, action, ordinary):
+    """Every part of the ordinary question must bind the named object, trigger and action."""
+    query = first.removeprefix('请问')
+    if not query.startswith(subject) or not action or len(action) < 2:
+        return False
+    tail = query[len(subject):]
+    # Accept only known spoken equivalents following the time interrogative.
+    verb = r'(?:要|应|需|该)?' + re.escape(action)
+    contraction = _SHORT_ACTION.get(action)
+    if contraction:
+        verb = f'(?:{verb}|(?:要|应|需|该)?{contraction})'
+    ask = re.fullmatch(r'(.*?)(?:最晚|最迟)?(?:何时|什么时候|几点|哪天几点)' + verb, tail)
+    if not ask:
+        return False
+    trigger = ask[1].removeprefix('在')
+    stated = re.sub(r'^(?:应在|须在|应于|须于|在|自|于)', '', ordinary[len(subject):])
+    return not trigger or (bool(re.search(r'后$|前$|起$|时$|期间$|次日$|当日$', trigger))
+                           and stated.replace('结束后', '后').startswith(trigger))
+
+
+def literal_deadline_pair(question, candidate):
+    """A single, fully bound ordinary/exception pair can be quoted without a model.
+
+    Only a short self-contained note is eligible. Check plausible competing originals
+    in the active corpus, including saved document chunks still waiting for embedding.
+    """
+    from .labeled_passages import direct
+    from .numbered_register import MAX_CHARS, MAX_NOTES, document_passages
+    query = unicodedata.normalize('NFKC', question.strip())
+    match = _ASK_BOTH.fullmatch(query)
+    if not match or not _WHEN.search(match['ordinary']) or len(candidate.notes) > MAX_NOTES:
+        return None
+    size = sum(len(n['content']) + len(candidate.bridge.ocr.get(i, '')) for i, n in candidate.notes.items())
+    if size > MAX_CHARS:
+        return None
+    for sid, note in candidate.notes.items():
+        body = note['content']
+        if len(body) > 500 or _EXTERNAL_RULE.search(body) or re.search(r'[<>|#\[\]{}]', body):
+            continue
+        sentences = list(_SENTENCE.finditer(body))
+        if not (2 <= len(sentences) <= 3):
+            continue
+        normal, exception = (s[0].strip() for s in sentences[:2])
+        entity = _SOURCE_OBJECT.match(normal)
+        if not entity or not values(normal) or not values(exception):
+            continue
+        subject, action = entity['object'], action_after_value(normal)
+        if not _time_question_binds(match['ordinary'], subject, action, normal):
+            continue
+        lex = re.fullmatch(r'(?:若|如果|如遇|遇)(?:当天|当日|该日|那天)?([^，,；;]+)[，,]'
+                           r'(?:顺延至|延期至|延至|改至|改到)([^，,；;]+)', exception)
+        if (not lex or match['condition'] not in {lex[1], lex[1].removeprefix(action)}
+                or action_after_value(exception) != action
+                or not _RELATIVE.search(normal) or re.search(r'[；;，,]|除非|不得|仅限|如|若', normal)):
+            continue
+        asked_action = match['exception_action']
+        if asked_action and asked_action not in (action, _SHORT_ACTION.get(action)):
+            # A late submission still names the same action when the rule itself
+            # explicitly provides an extension. E.g. 补交; never equate 补签/补办 with it.
+            if not _SHORT_ACTION.get(action) or asked_action != '补'+_SHORT_ACTION[action]:
+                continue
+        if len(sentences) == 3:
+            # Only a clearly separate administrative record may be left out. Further
+            # deadlines, prerequisites, exclusions and exceptions still need full reading.
+            admin = sentences[-1][0].strip()
+            record = re.fullmatch(re.escape(action) + r'时由\w{1,18}(?:记录|核对|登记)\w{1,15}。', admin)
+            custody = re.fullmatch(r'([\w]{2,14})由\w{2,12}(?:单独|另行)?(?:归档|保管|存档)。', admin)
+            separate = custody and subject not in admin and action not in admin and not _WHEN.search(admin)
+            qualifying_text = re.sub(r'另行(?=归档|保管|存档)', '', admin) if separate else admin
+            if not (record or separate) or values(admin) or _CONDITION.search(admin) or _ADDITIONAL.search(qualifying_text):
+                continue
+        if note.get('parent_note_id') or candidate.bridge.ocr.get(sid):
+            continue
+        try:
+            saved = candidate.context.store.get_note(sid)
+        except KeyError:
+            return None
+        if saved is None or saved.attachment_path or saved.source_type != 'text':
+            continue
+        if any(n.get('parent_note_id') == sid for n in candidate.notes.values()):
+            continue
+
+        def competes(text):
+            key = subject.split('的')[-1]
+            return (key in text or key[-2:] in text or note['title'] in text
+                    or ((action in text or match['condition'] in text)
+                        and re.search(r'另有规定|另行规定|修订|补充规定|废止|所有|一律|统一|任何|通用|一切', text)))
+        if any(competes(n['title'] + '\n' + n['content'] + '\n' + candidate.bridge.ocr.get(i,''))
+               for i, n in candidate.notes.items() if i != sid):
+            return None
+        try:
+            chunks = document_passages(candidate.context.store.db_path, candidate.documents, MAX_CHARS-size,
+                                       require_complete=True)
+        except (OSError, sqlite3.Error):
+            return None
+        if chunks is None or any(competes(t + '\n' + v) for t, v in chunks):
+            return None
+        spans = [(s.start()+len(s[0])-len(s[0].lstrip()), s.end()) for s in sentences[:2]]
+        return direct(note, spans, ' [1]\n'.join(body[a:b] for a,b in spans))
+    return None
 
 
 def guide_ambiguous_action(question, prepared, candidate):
@@ -243,3 +357,64 @@ def restore(question, response, notes):
         return response
     return dict(response, answer=rendered, trace=dict(response.get('trace', {}),
                 deadline_literal_sentences=sum(changes)))
+
+
+_PREREQUISITE = re.compile(r'^(凭(?:借)?[^，,；;。]{2,32}|(?:须|需|应当|必须)(?:先)?(?:出示|提供|提交|取得)[^，,；;。]{2,36})[，,](.{5,100}[。！!])$')
+_NONFINAL = re.compile(r'草案|拟议|未经|并非|传言|失效|撤销|有人认为|当时建议|尚未|[“「《]')
+
+
+def missing_prerequisite(question, response, notes):
+    """Restore an expressly required credential attached to the cited, asserted deadline."""
+    answer = response.get('answer', '')
+    if not _WHEN.search(question) or _UNCERTAIN.search(answer) or not _VALUE.search(answer):
+        return response
+    sources = {s['index']: s for s in response.get('sources', ())}
+    additions = {}
+    for clause in re.finditer(r'([^\[\]\r\n]+)\[(\d+)\]', answer):
+        text, index = clause[1], int(clause[2])
+        source = sources.get(index)
+        if not source or not values(text):
+            continue
+        original = (notes.get(source.get('source_id')) or {}).get('content') or ''
+        candidates = []
+        for quote in original_sentences(source, notes):
+            match = _PREREQUISITE.fullmatch(quote)
+            if not match:
+                continue
+            paragraphs = [line for line in original.splitlines() if quote in line]
+            if len(paragraphs) != 1 or _NONFINAL.search(paragraphs[0]):
+                continue
+            requirement, effect = match.groups()
+            keys = values(effect)
+            if not keys or any(v not in values(text) for v in keys):
+                continue
+            # Keep the distinctive temporal trigger and outcome verb together.
+            # Matching an isolated "two working days" is insufficient.
+            suffix = re.search(r'(?:改为|调整为|延至|顺延至|应于|须于|最晚于)(.{6,72})[。！!]$', effect)
+            if not suffix or not _RELATIVE.search(suffix[1]) or _VALUE.sub('', suffix[1]).strip('前后第个的之内')=='':
+                continue
+            if compact(suffix[0]) not in compact(text):
+                continue
+            prefix = _text_for_trigger(effect[:suffix.start()])
+            start = text.find(suffix[0].rstrip('。！!'))
+            actual = _text_for_trigger(text[:start]) if start >= 0 else ''
+            if not prefix or not actual or not shares_words([prefix], [actual], 3):
+                continue
+            if re.search(r'不会|不得|不能|无需|不再|并未|没有|而非|从未', actual[-10:]):
+                continue
+            if compact(requirement).lstrip('凭') in compact(answer):
+                continue
+            candidates.append(quote)
+        if len(candidates) == 1:
+            additions[index] = candidates[0]
+    if not additions:
+        return response
+    lines = '\n'.join(f'原文条件：“{quote}” [{index}]' for index, quote in additions.items())
+    footer = re.search(r'\n+\s*(?:支持资料编号|引用资料编号|参考资料编号)\s*[：:]', answer)
+    at = footer.start() if footer else len(answer)
+    return dict(response, answer=answer[:at].rstrip() + '\n\n' + lines + answer[at:],
+                trace=dict(response.get('trace', {}), restored_prerequisites=len(additions)))
+
+
+def _text_for_trigger(text):
+    return re.sub(r'[^\w\u3400-\u9fff]', '', unicodedata.normalize('NFKC', text))

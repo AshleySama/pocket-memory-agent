@@ -11,7 +11,7 @@ from .coverage_contract import CoverageContract
 from .evidence_contract import assemble, guard, locations
 from .closed_list_context import FACET, OPERATIONS, question_spec, select_context
 from .field_reading import field_messages, field_reading
-from . import register_policy
+from . import register_policy, paired_reasons
 from . import evidence_bridge as canonical
 VERSION='rag-sentence-coverage-v4'
 
@@ -41,11 +41,18 @@ class Candidate:
     @llm.setter
     def llm(self,value):self.stable.llm=value
     def prepare(self,question):
+        paired = paired_reasons.prepare(question,self.stable,self.bridge.ocr)
+        if paired is not None:
+            return paired
+        return self._prepare_ordinary(question)
+
+    def _prepare_ordinary(self,question):
         p=self.stable.prepare(question)
         families={self.stable.notes.get(h.node.metadata.get('source_id'),{}).get('parent_note_id') or h.node.metadata['source_key']
             for h in p.get('retrieved',[]) if hasattr(h,'node')}
+        from .reading_contract import needs_calculation
         ordinary=p.get('ordinary_context_contract',False)
-        affected=p['route']=='standard_retrieval' or (ordinary and len(families)>1 and len(canonical.facets(question))>1)
+        affected=p['route']=='standard_retrieval' or (ordinary and len(families)>1 and (len(canonical.facets(question))>1 or needs_calculation(question)))
         if ordinary or p['route']=='standard_retrieval':
             focused=self.list_context(question)
             if focused is not None:
@@ -86,7 +93,23 @@ class Candidate:
             p['sources']=locations(p['sources'],self.notes,self.bridge.ocr)
             return dict(mode='preserved_v19',baseline_preparation=p,ordinary_prepared=ordinary_prepared if ordinary else None)
         bridged=self.bridge.prepare(question,p)
-        sources,audit=assemble(bridged['sources'])
+        raw_bridged = list(bridged['sources'])
+        # Preserve top-to-bottom reading order among chunks belonging to the same note/source_key
+        key_order = []
+        by_skey = {}
+        for item in raw_bridged:
+            sk = item.get('source_key') or id(item)
+            if sk not in by_skey:
+                key_order.append(sk)
+                by_skey[sk] = []
+            by_skey[sk].append(item)
+        ordered_bridged = []
+        for sk in key_order:
+            grp = by_skey[sk]
+            if len(grp) > 1 and all((x.get('raw_evidence') and isinstance(x['raw_evidence'][0].get('char_start'), int)) for x in grp):
+                grp = sorted(grp, key=lambda x: x['raw_evidence'][0]['char_start'])
+            ordered_bridged.extend(grp)
+        sources,audit=assemble(ordered_bridged)
         messages=self.stable.contract.messages(question,sources)
         tokens=self.stable.contract.count(messages)
         bridge_trace=bridged.get('evidence_bridge')
@@ -100,6 +123,20 @@ class Candidate:
             assembly=audit,input_tokens=tokens,context_fits=tokens+512+128<=3072)
     def ask(self,question):
         start=time.perf_counter();p=self.prepare(question)
+        if p.get('paired_reasons'):
+            response = paired_reasons.answer(p,self.engine)
+            if response is not None:
+                return response
+            # Keep the actual fallback cost visible in diagnostics, including
+            # cases in which the ordinary route makes no new model call.
+            fallback = self._ask_prepared(question,self._prepare_ordinary(question),start)
+            trace = fallback['trace']
+            trace['generation_calls'] = trace.get('generation_calls',0) + 1
+            trace['reason_selection_fallback'] = dict(input_tokens=p['input_tokens'], causes='insufficient_or_ambiguous_selection')
+            return fallback
+        return self._ask_prepared(question,p,start)
+
+    def _ask_prepared(self,question,p,start):
         if p['mode']=='preserved_v19':
             # No runtime monkeypatch of scope, retrieval or the old prepare.
             response=guard(self.stable.execute_prepared(question,p['baseline_preparation'],p.get('ordinary_prepared')))

@@ -174,6 +174,10 @@ class NoteStore:
         self._source_epoch += 1
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
+        self._connection.execute("PRAGMA busy_timeout = 5000")
+        self._connection.execute("PRAGMA temp_store = MEMORY")
+        self._connection.execute("PRAGMA cache_size = -16000")
+        self._connection.execute("PRAGMA mmap_size = 67108864")
         self._create_schema()
         self._purge_blocklisted_auto_tags()
 

@@ -173,8 +173,7 @@ class Candidate:
         return units
 
     def node(self,key,note,text,window,spans,kind,start):
-        title=note['title'];parent=self.notes.get(note.get('parent_note_id'))
-        if parent:title=parent['title']+' / '+title
+        title=pilot.note_display_title(note,self.notes)
         ident=hashlib.sha256((key+'\n'+str(start)+'\n'+text).encode()).hexdigest()[:24]
         meta=dict(source_key=key,source_type='note',source_id=note['id'],title=title,
             parent_note_id=note.get('parent_note_id'),tab_name=note.get('tab_name'),kind=kind,
@@ -236,7 +235,7 @@ class Candidate:
         same_family=len(scoped)>1 and len(scoped_notes)==len(scoped) and len({n.get('parent_note_id') or n['id'] for n in scoped_notes})==1
         schema=any(h.node.metadata['source_type']=='note' and h.node.metadata['source_id'] in self.schemas for h in retrieved)
         direct=table.request_for(q,retrieved,self.notes,scope)
-        relational=bool(re.search(r'能否证明|是否足以|授权|审批|为什么|为何|原因|最贴近|最相符',q))
+        relational=bool(re.search(r'能否证明|是否足以|授权|审批|为什么|为何|原因|最贴近|最相符|怎么|如何|怎么办|处理|处置|应对|规定|规则|如果|若|是否|能否|会不会|[吗嘛][？?。\s]*$',q))
         if len(scoped)==1:
             key=next(iter(scoped))
             if key.startswith('note:'):
@@ -248,9 +247,10 @@ class Candidate:
                     if len(sources)==1:
                         return dict(route='complete_scope',sources=sources,scope=scope)
                 elif not record and not table.parse_tables(note['content']) and len(note['content'])<=700:
-                    body=note['content']
-                    source=dict(index=1,source_key=key,source_type='note',source_id=note['id'],title=note['title'],
-                        evidence=body,excerpt=body,prompt_block=f'[1] {note["title"]} · 指定正文全文\n{body}',
+                    body=note['content'];disp_title=pilot.note_display_title(note,self.notes)
+                    source=dict(index=1,source_key=key,source_type='note',source_id=note['id'],title=disp_title,
+                        parent_note_id=note.get('parent_note_id'),tab_name=note.get('tab_name'),
+                        evidence=body,excerpt=body,prompt_block=f'[1] {disp_title} · 指定正文全文\n{body}',
                         raw_evidence=[dict(field='content',char_start=0,char_end_exclusive=len(body),quote=body)],
                         coverage_complete=True,truncated=False,location='指定正文全文',node_id=key+':complete')
                     return dict(route='complete_scope',sources=[source],scope=scope)
@@ -314,10 +314,11 @@ class Candidate:
             # selected semantically. Only positive question text is eligible.
             positive=re.split(r'不要|不列|也不|不补',q)[0]
             exact=[k for k,n in nodes.items() if n.metadata.get('entity') and table.norm(n.metadata['entity']) in table.norm(positive)]
-            # A named record in a scoped table is a row constraint; prose and
-            # other rows from that table must not replace the requested record.
-            # Otherwise retain query/bridge anchors, not every low-ranked hit.
-            order=exact if exact and (scoped or direct) else list(dict.fromkeys(anchors[:1]+bridge_anchors+anchors[1:]))
+            # A named record in a scoped table is a row constraint; other rows
+            # from that table must not replace the requested record, while non-table
+            # prose rules in the same note stay eligible for relational/rule questions.
+            prose_anchors = [a for a in anchors if nodes[a].metadata.get('kind') == 'content'] if relational else []
+            order = (exact + prose_anchors) if exact and (scoped or direct) else list(dict.fromkeys(anchors[:1]+bridge_anchors+anchors[1:]))
             order=list(dict.fromkeys(order))[:8]
             hits=[NodeWithScore(node=copy.deepcopy(nodes[k]),score=scores[k]) for k in order]
             expanded=self.expand.postprocess_nodes(hits)

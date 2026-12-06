@@ -104,7 +104,7 @@ window.PocketReportEditor = class PocketReportEditor {
     document.querySelector('#undo-document-save').hidden=!this.report()?.last_document_edit;
     document.querySelector('#undo-document-save').disabled=this.active||this.saving;
     document.querySelector('#save-document').disabled=this.saving;document.querySelector('#cancel-document-edit').disabled=this.saving;
-    for(const id of ['reading','rename','export']){const b=document.querySelector('#'+id);if(this.active)b.disabled=true;}
+    for(const id of ['verify-sources','reading','rename','export']){const b=document.querySelector('#'+id);if(b&&this.active)b.disabled=true;}
     if(this.body)this.body.contentEditable=String(!this.saving);
     if(this.title)this.title.disabled=this.saving;
     this.bar.querySelectorAll('[data-doc-command],[data-doc-color],select,input').forEach(x=>x.disabled=this.saving);

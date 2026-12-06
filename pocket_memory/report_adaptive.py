@@ -57,44 +57,106 @@ def source_blocks(units):
     for unit in units:
         body = unit['body']
 
-        def append(a,b,kind='prose',required_ids=None):
+        def append(a,b,kind='prose',required_ids=None,extra=None):
             while a<b and body[a].isspace():a+=1
             while b>a and body[b-1].isspace():b-=1
             if a==b:return None
-            blocks.append(dict(id=f'S{len(blocks)+1}', unit_id=unit['unit_id'],
-                               start=a, end=b, text=body[a:b], title=unit['title'],
-                               tab=unit['tab'], field=unit['field'],kind=kind,
-                               required_ids=required_ids or []))
+            entry=dict(id=f'S{len(blocks)+1}', unit_id=unit['unit_id'],
+                       start=a, end=b, text=body[a:b], title=unit['title'],
+                       tab=unit['tab'], field=unit['field'],kind=kind,
+                       required_ids=required_ids or [])
+            if extra:
+                entry.update(extra)
+            blocks.append(entry)
             return blocks[-1]['id']
 
         def prose(a,b):
             cursor=a
-            for text in splitter.split_text(body[a:b]):
-                text=text.strip()
-                if not text:continue
-                start=body.find(text,cursor,b)
-                if start<0 or body[cursor:start].strip():
-                    raise ValueError('分句结果无法逐字映射回原文，未继续生成。')
-                append(start,start+len(text));cursor=start+len(text)
+            # Split on blank-line paragraph boundaries FIRST so independent entity/topic paragraphs
+            # inside a section are never merged into one combined block before exclusion filtering.
+            para_spans = []
+            p_cur = a
+            for m_blank in re.finditer(r'\n[ \t]*\n+', body[a:b]):
+                seg_end = a + m_blank.start()
+                if body[p_cur:seg_end].strip():
+                    para_spans.append((p_cur, seg_end))
+                p_cur = a + m_blank.end()
+            if body[p_cur:b].strip():
+                para_spans.append((p_cur, b))
+
+            for p_lo, p_hi in para_spans:
+                for text in splitter.split_text(body[p_lo:p_hi]):
+                    text=text.strip()
+                    if not text:continue
+                    # Split short multi-object schedule/quota paragraphs into sentence/line blocks
+                    # so excluded or superseded sibling objects do not ride along.
+                    sub_chunks = [text]
+                    multi_sched = len(re.findall(r'(?:应在|须在|应于|须于|每日|每天)\s*\d{1,2}:\d{2}', text)) >= 2
+                    multi_quota = len(re.findall(r'(?:每月|每期|每季|每年|月度|年度)?\s*(?:定额|配额|额度|上限)[为是]?\s*\d+', text)) >= 2
+                    if multi_sched or multi_quota:
+                        cand_sents = [m.group(0).strip() for m in re.finditer(r'[^。！？\n]+[。！？]?', text) if m.group(0).strip()]
+                        if len(cand_sents) >= 2:
+                            sub_chunks = cand_sents
+                    for sub in sub_chunks:
+                        start=body.find(sub,cursor,b)
+                        if start<0 or body[cursor:start].strip():
+                            raise ValueError('分句结果无法逐字映射回原文，未继续生成。')
+                        append(start,start+len(sub));cursor=start+len(sub)
             if body[cursor:b].strip():raise ValueError('原文尾部未覆盖，未继续生成。')
 
-        # Keep table rows intact and bind each row to its explicit header. A row
-        # cannot be reinterpreted as free text or cited without its column names.
+        # Keep table rows intact and bind each row to its explicit header (and any
+        # immediately preceding sign/unit convention). Supports both Markdown pipe
+        # tables and imported .xlsx/.docx KV tables.
         lines=list(re.finditer(r'[^\n]+(?:\n|$)',body));i=0;cursor=0
-        while i+1<len(lines):
-            head=lines[i].group().strip();sep=lines[i+1].group().strip()
-            separators=[c.strip() for c in sep.strip('|').split('|')]
-            is_table=(head.startswith('|') and len(separators)>=2
-                      and all(re.fullmatch(r':?-{2,}:?',c) for c in separators))
-            if not is_table:i+=1;continue
-            prose(cursor,lines[i].start())
-            hid=append(lines[i].start(),lines[i+1].end(),'table_header')
-            j=i+2
-            while j<len(lines) and lines[j].group().strip().startswith('|'):
-                if len(lines[j].group())>800:
-                    raise ValueError('一行表格超过完整阅读预算，未拆列或截断；请按表格主题分批。')
-                append(lines[j].start(),lines[j].end(),'table_row',[hid]);j+=1
-            cursor=lines[j-1].end();i=j
+        while i<len(lines):
+            head=lines[i].group().strip()
+            if i+1<len(lines):
+                sep=lines[i+1].group().strip()
+                separators=[c.strip() for c in sep.strip('|').split('|')]
+                is_pipe_table=(head.startswith('|') and len(separators)>=2
+                               and all(re.fullmatch(r':?-{2,}:?',c) for c in separators))
+            else:
+                is_pipe_table=False
+            if is_pipe_table:
+                prose(cursor,lines[i].start())
+                req_prefix=[]
+                if (blocks and blocks[-1]['unit_id']==unit['unit_id'] and blocks[-1]['kind']=='prose'
+                        and len(blocks[-1]['text'].strip())<=180
+                        and not blocks[-1]['text'].lstrip().startswith(('#','|'))
+                        and not body[blocks[-1]['end']:lines[i].start()].strip()
+                        and re.search(r'正数|负数|正号|负号|加号|减号|正值|负值|为零|单位|口径|记作|表示|代表|按.*记录|说明|注[：:]|基准|折算',blocks[-1]['text'])):
+                    blocks[-1]['kind']='table_definition'
+                    req_prefix=[blocks[-1]['id']]
+                hid=append(lines[i].start(),lines[i+1].end(),'table_header')
+                j=i+2
+                while j<len(lines) and lines[j].group().strip().startswith('|'):
+                    if len(lines[j].group())>800:
+                        raise ValueError('一行表格超过完整阅读预算，未拆列或截断；请按表格主题分批。')
+                    append(lines[j].start(),lines[j].end(),'table_row',req_prefix+[hid]);j+=1
+                cursor=lines[j-1].end();i=j;continue
+
+            # Check imported .xlsx / .docx KV table: optional "工作表：..." + "表头：A | B" + "A：v1..."
+            kv_sheet=(head.startswith('工作表：') and i+2<len(lines)
+                      and lines[i+1].group().strip().startswith('表头：') and '|' in lines[i+1].group()
+                      and '：' in lines[i+2].group())
+            kv_direct=(head.startswith('表头：') and '|' in head and i+1<len(lines)
+                       and '：' in lines[i+1].group())
+            if kv_sheet or kv_direct:
+                h_start=lines[i].start()
+                h_end=lines[i+1].end() if kv_sheet else lines[i].end()
+                row_idx=i+2 if kv_sheet else i+1
+                prose(cursor,h_start)
+                hid=append(h_start,h_end,'table_header',extra={'table_delimiter':'kv'})
+                j=row_idx
+                while (j<len(lines) and lines[j].group().strip()
+                       and '：' in lines[j].group()
+                       and not lines[j].group().strip().startswith(('工作表：','表头：'))):
+                    if len(lines[j].group())>800:
+                        raise ValueError('一行表格超过完整阅读预算，未拆列或截断；请按表格主题分批。')
+                    append(lines[j].start(),lines[j].end(),'table_row',[hid],extra={'table_delimiter':'kv'})
+                    j+=1
+                cursor=lines[j-1].end();i=j;continue
+            i+=1
         prose(cursor,len(body))
         selected=[b for b in blocks if b['unit_id']==unit['unit_id']]
         cursor=0

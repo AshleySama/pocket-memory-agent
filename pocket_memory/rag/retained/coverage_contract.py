@@ -12,6 +12,7 @@ import copy,hashlib,re
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import NodeWithScore
 from .context_contract import Original,CONTEXT,OUTPUT,MARGIN
+from .overview_evidence import unrelated_note_ids
 
 class CoverageContract:
     def __init__(self,owner):
@@ -36,7 +37,10 @@ class CoverageContract:
         """
         lost=[]
         for source_id in {s['source_id'] for s in old}:
-            original=Original(self.owner.notes[source_id]['content'])
+            original=self.owner.contract.originals.get(source_id)
+            if original is None:
+                original=Original(self.owner.notes[source_id]['content'])
+                self.owner.contract.originals[source_id]=original
             before=[(r['char_start'],r['char_end_exclusive']) for s in old if s['source_id']==source_id for r in s.get('raw_evidence',[]) if r['field']=='content']
             after=[(r['char_start'],r['char_end_exclusive']) for s in new if s['source_id']==source_id for r in s.get('raw_evidence',[]) if r['field']=='content']
             starts=original.articles or [0]
@@ -55,6 +59,15 @@ class CoverageContract:
         hits=trace.get('retrieved',[])
         if not old or any(s.get('source_type')!='note' or s.get('kind')!='content' for s in old):return None
         if any(h.get('source_type')!='note' or h.get('kind')!='content' for h in hits):return None
+        # Skip second cross-encoder pass when all candidate notes are already short and packed intact.
+        top_source_keys = {h.get('source_key') for h in hits[:5]}
+        candidate_hits = [
+            h for idx, h in enumerate(hits)
+            if idx < 8 or h.get('source_key') in top_source_keys
+        ]
+        if (not trace.get('omitted')
+                and all(len(self.owner.notes.get(h['source_id'], {}).get('content', '')) <= 450 for h in candidate_hits)):
+            return None
         # Count with the reranker's tokenizer to keep long portal/layout lines
         # searchable. The splitter also handles native Chinese sentence marks.
         if self.splitter is None:
@@ -72,7 +85,7 @@ class CoverageContract:
             unit=self.owner.contract.units([NodeWithScore(node=node,score=h['score'])])[0]
             unit.update(id=unit['node_id'],text=unit['evidence'])
             pool[(h['source_key'],h['node_id'])]=unit
-        for h in hits:
+        for h in candidate_hits:
             original=self.owner.contract.originals.get(h['source_id'])
             if original is None:original=Original(self.owner.notes[h['source_id']]['content'])
             restored=original.restore(h['text'])
@@ -100,8 +113,18 @@ class CoverageContract:
         if not pool:return None
         pool = self.complete_list_units(question, pool)
         scored=self.owner.context.reranker.rerank(question,list(pool.values()))
+        top_cov_score=float(scored[0].get('score',0.0)) if scored else 0.0
+        cov_primary_keys={s.get('source_key') for s in scored[:2]}
+        cov_q_codes={m.lower() for m in re.findall(r'[A-Za-z]{1,6}[-_]?\d{1,6}|\d{4}年', question or '')}
         selected=[];packed=[];decisions=[]
-        for item in scored:
+        for idx_s, item in enumerate(scored):
+            sc=float(item.get('score',0.0))
+            ev_low=str(item.get('evidence','')).lower()
+            has_q_code=bool(cov_q_codes and any(code in ev_low for code in cov_q_codes))
+            if not (idx_s < 3 or top_cov_score < 0.25 or sc >= max(0.02, top_cov_score * 0.05)
+                    or (item.get('source_key') in cov_primary_keys and sc >= max(0.008, top_cov_score * 0.02))
+                    or has_q_code):
+                decisions.append(dict(id=item['id'],reason='low_rerank_score_noise_tail',score=sc));continue
             bounds=item.get('span')
             covered=0
             same=[s['span'] for s in selected if s['source_key']==item['source_key'] and s.get('span')]
@@ -122,6 +145,14 @@ class CoverageContract:
             kept=copy.deepcopy(trace)
             kept['coverage_selection']=dict(policy='retain_prior_complete_numbered_parent',protected_parents=lost)
             return old,old_messages,kept
+        omitted_notes = unrelated_note_ids(question, trace, scored, packed, self.owner.notes)
+        if omitted_notes:
+            retained = [s for s in selected if s['source_id'] not in omitted_notes]
+            focused = self.owner.contract.bundles(retained)
+            if not self.lost_complete_lists(old, focused):
+                decisions.extend(dict(id=s['id'], reason='unrelated_note_for_single_subject_overview')
+                                 for s in selected if s['source_id'] in omitted_notes)
+                selected, packed = retained, focused
         messages=self.owner.contract.messages(question,packed)
         tokens=self.owner.contract.count(messages)
         assert tokens+OUTPUT+MARGIN<=CONTEXT

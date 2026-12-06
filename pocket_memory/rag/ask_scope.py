@@ -6,6 +6,7 @@ The boundary is applied before constructing any retriever, original-text unit,
 or evidence registry. Titles are display metadata, never authorization keys.
 """
 from dataclasses import dataclass
+from os.path import commonprefix
 import hashlib
 import json
 import re
@@ -127,6 +128,20 @@ def resolve_ask_scope(store, raw=None):
     roots = tuple(sorted(roots))
     titles = tuple(notes[i]['title'] for i in roots) + tuple(documents[i]['title'] for i in ids['document_ids'])
     return AskScope(mode, roots, ids['document_ids'], tuple(sorted(expanded)), titles)
+
+
+def unique_title_subject(store, subject, scope):
+    """Corroborate a named antecedent using just titles in the requested search scope."""
+    if len(subject) < 6:
+        return False
+    matches = []
+    with store._lock:
+        for kind, table in (('note', 'notes'), ('document', 'documents')):
+            permitted, ids = scope.sql(kind)
+            rows = store.connection.execute(
+                f'SELECT title FROM {table} WHERE {permitted} AND substr(title, 1, 6) = ?', (*ids, subject[:6]))
+            matches.extend(len(commonprefix((subject, row[0]))) for row in rows)
+    return bool(matches and matches.count(max(matches)) == 1)
 
 
 def conflicting_source_title(store, question, scope):

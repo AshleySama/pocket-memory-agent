@@ -477,16 +477,19 @@ class FieldProjection:
         plan=request_fields(question,selected[0][2],entities,self.notes)
         if (not plan or (plan['compare'] and len(selected)<2)
                 or (plan.get('projections') and len(set(entities))!=len(entities))):
-            # The old model-selected-column renderer also loses endpoint/ask
-            # identity. Do not re-enter it after rejecting this exact-row request.
-            # A bounded raw record is partial evidence, not a complete answer.
-            refs=[];identities=[]
+            # If the note has non-table prose context (e.g. exception/handling rules below
+            # the table) and the question asks a procedural/conditional/causal clause that
+            # columns alone cannot answer, yield to full-note RAG instead of returning a partial bailout.
+            refs=[];identities=[];has_prose_ctx=False
             for sid,field,t,row in selected:
                 body=self.original(sid,field);context=table_context(body,t)
                 if context is None:return None
+                if context:has_prose_ctx=True
                 refs.append(evidence(self.notes[sid],field,body,
                     [(t['header_start'],t['header_end']),(row['start'],row['end'])]+context,'table_row'))
                 identities.append(dict(source_id=sid,field=field,row_start=row['start'],entity=row['values'][t['key']]))
+            if not plan and has_prose_ctx and field=='content':
+                return None
             return self.finish(question,scope,dict(kind='request_unresolved_excerpt',refs=refs,identities=identities))
         records=[];refs=[]
         for sid,field,t,row in selected:

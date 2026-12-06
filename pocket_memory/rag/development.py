@@ -105,7 +105,8 @@ class LiveRagPipeline:
             note_ids=list(requested.note_ids), document_ids=list(requested.document_ids)))
         scope_key = self.ask_scope.key
         model_identity = (str(getattr(self.native, 'model_path', '')),
-                          getattr(self.native, 'n_ctx', None))
+                          getattr(self.native, 'n_ctx', None),
+                          str(getattr(self.native, 'active_engine_identity', 'local')))
         if revision != self._revision or model_identity != self._model_identity:
             reason = ('empty' if self._revision is None else
                       'revision' if revision != self._revision else 'model')
@@ -180,6 +181,9 @@ class LiveRagPipeline:
         if prepared is None and callable(prepare_direct) and hasattr(candidate, 'bridge'):
             from .retained.title_reading import whole_title
             prepared = whole_title(question, candidate)
+            if prepared is None:
+                from .retained.deadline_binding import literal_deadline_pair
+                prepared = literal_deadline_pair(question, candidate)
             if prepared is not None:
                 candidate.bound_prepared = (question, prepared)
         if prepared is None:
@@ -238,8 +242,20 @@ class LiveRagPipeline:
                     response = self._candidate.evidence_registry.finish(selected_answer(prepared, self.native))
                 else:
                     response = self._candidate.ask(question)
-            from .retained.deadline_binding import restore
-            response = restore(question, response, getattr(self._candidate, 'notes', {}))
+                from .retained.deadline_binding import restore, missing_prerequisite
+                response = restore(question, response, getattr(self._candidate, 'notes', {}))
+                response = missing_prerequisite(question, response, getattr(self._candidate, 'notes', {}))
+                from .retained.reading_contract import consistent_decision, reconcile_answer_consistency
+                response['answer'] = consistent_decision(question, response['answer'])
+                response = reconcile_answer_consistency(question, response)
+                if response.get('trace', {}).get('consistency_reconciled') and response.get('provided_sources'):
+                    response = self._candidate.evidence_registry.finish(response)
+                from .claim_locations import attach
+                with span('citation.claim_location_check'):
+                    attach(question, response, self.store, self.native)
+                from .decision_receipts import apply as check_decision
+                with span('answer.check_decision_reading'):
+                    check_decision(question,response,self.store,self.native)
         if self.local.revision != self.store.source_revision():
             response = {'answer': '资料在回答期间发生了更新，请重新提问以使用最新内容。', 'sources': []}
             self.invalidate('changed_during_answer')
@@ -279,9 +295,84 @@ class LiveRagPipeline:
         direct = (self.local.prepared.get('direct_record_response') is not None
                   or 'paired_catalog' in self.local.prepared or 'register_catalog' in self.local.prepared)
         output = []
-        for source in response.get('sources', []):
+        all_final_sources = response.get('sources', [])
+        for source in all_final_sources:
             public = public_source(source, self.store)
-            public.update(presentation(source, answer, direct=direct, store=self.store))
+            public.update(presentation(source, answer, direct=direct, store=self.store, question=question, all_sources=all_final_sources))
+            if not direct and (not public.get('display_spans') or public.get('display_partial_focus')) and source.get('claim_focus_records'):
+                from .claim_locations import presentation_fields
+                extra_fields = presentation_fields(source, answer, self.store)
+                if extra_fields.get('display_spans'):
+                    merged = {(s.get('field'), s['char_start'], s['char_end_exclusive']): s
+                              for s in [*(public.get('display_spans') or ()), *extra_fields['display_spans']]}
+                    ordered = [merged[k] for k in sorted(merged)]
+                    public.update(extra_fields, display_spans=ordered,
+                                  display_evidence='\n'.join(s['quote'] for s in ordered),
+                                  display_evidence_count=len(ordered))
+            if not direct and (not public.get('display_spans') or public.get('display_partial_focus')):
+                from .answer_anchor import presentation as answer_anchor
+                extra_anchor = answer_anchor(question, answer, source, self.store)
+                if extra_anchor.get('display_spans'):
+                    merged = {(s.get('field'), s['char_start'], s['char_end_exclusive']): s
+                              for s in [*(public.get('display_spans') or ()), *extra_anchor['display_spans']]}
+                    ordered = [merged[k] for k in sorted(merged)]
+                    public.update(extra_anchor, display_spans=ordered,
+                                  display_evidence='\n'.join(s['quote'] for s in ordered),
+                                  display_evidence_count=len(ordered))
+            elif not direct and ('“' in answer or '「' in answer):
+                from .answer_anchor import fill_quoted_location
+                public.update(fill_quoted_location(question, answer, source, public, self.store))
+            if not direct:
+                from .markdown_table_spans import (
+                    locate_document_table_spans,
+                    locate_markdown_table_spans,
+                    parse_document_kv_tables,
+                )
+                from .ledger_semantics import (
+                    locate_cross_table_inventory_spans,
+                    locate_document_quota_rule_spans,
+                )
+                inv_span_fields = locate_cross_table_inventory_spans(
+                    question, answer, source, all_final_sources, self.store
+                )
+                if inv_span_fields is not None:
+                    public.update(inv_span_fields)
+                elif public.get('source_type') == 'document':
+                    if parse_document_kv_tables(source.get('evidence', '')) or not public.get('display_spans'):
+                        tbl_doc_fields = locate_document_table_spans(question, answer, source, self.store)
+                        if tbl_doc_fields.get('display_spans') or not public.get('display_spans'):
+                            public.update(tbl_doc_fields)
+                    rule_fields = locate_document_quota_rule_spans(
+                        question, answer, source, response.get('sources', []), self.store
+                    )
+                    if rule_fields.get('display_spans'):
+                        ordered = sorted(rule_fields['display_spans'], key=lambda s: s['char_start'])
+                        public.update(
+                            display_spans=ordered,
+                            display_document_spans=ordered,
+                            display_evidence='\n'.join(s['quote'] for s in ordered),
+                            display_evidence_count=len(ordered),
+                            display_evidence_kind='verified_quota_rule_focus',
+                            display_partial_focus=False,
+                        )
+                elif public.get('source_type') == 'note':
+                    tbl_fields = locate_markdown_table_spans(question, answer, source, self.store)
+                    if tbl_fields.get('display_spans'):
+                        if public.get('display_spans'):
+                            merged = {
+                                (s.get('field'), s['char_start'], s['char_end_exclusive']): s
+                                for s in [*public['display_spans'], *tbl_fields['display_spans']]
+                            }
+                            ordered = [merged[k] for k in sorted(merged)]
+                            public.update(
+                                display_spans=ordered,
+                                display_evidence='\n'.join(s['quote'] for s in ordered),
+                                display_evidence_count=len(ordered),
+                                display_partial_focus=False,
+                            )
+                        else:
+                            public.update(tbl_fields)
+            public.pop('claim_focus_records', None)
             output.append(public)
         return answer, output
 

@@ -140,12 +140,13 @@ SPDX-License-Identifier: Apache-2.0 -->
     <link rel="stylesheet" href="/imports.css?v=20261117-feedback">
     <link id="notification-icon" rel="prefetch" href="/brand/pocket-memory-small-logo.png">
     <title>Pocket Memory</title>
-  <link rel="stylesheet" href="/styles.css?v=20261116-graph-light">
+  <link rel="stylesheet" href="/styles.css?v=20261205-graph-polish">
   <link rel="stylesheet" href="/ui-controls.css?v=20261113-search-folder">
   <link rel="stylesheet" href="/app-update.css?v=20261109">
   <link rel="stylesheet" href="/office-tools.css?v=20261111">
   <link rel="stylesheet" href="/header-controls.css?v=20261118-header-tint">
   <link rel="stylesheet" href="/editor-color-palette.css?v=20261118-office-compact-3">
+  <link rel="stylesheet" href="/workbench-polish.css?v=20261202-8">
   </head>
   <body class="knowledge-workbench">
     <header class="app-header">
@@ -174,7 +175,7 @@ SPDX-License-Identifier: Apache-2.0 -->
         <button id="new-note-btn" class="header-new-note" type="button"><span class="header-icon header-icon-plus" aria-hidden="true"></span><span>新建笔记</span></button>
         <button id="import-document-btn" class="ghost" type="button"><span class="header-icon header-icon-upload" aria-hidden="true"></span><span>导入文件</span></button>
         <button id="graph-button" class="ghost" type="button"><span class="header-icon header-icon-graph" aria-hidden="true"></span><span>知识图谱</span></button>
-        <button id="report-button" class="ghost" type="button"><span class="header-icon header-icon-report" aria-hidden="true"></span><span>资料汇编</span></button>
+        <button id="report-button" class="ghost" type="button"><span class="header-icon header-icon-report" aria-hidden="true"></span><span>资料汇编</span><span id="report-cart-badge" class="header-cart-badge" hidden>0</span></button>
         <button id="settings-button" class="ghost" type="button"><span class="header-icon header-icon-settings" aria-hidden="true"></span><span>设置</span></button>
         <span id="app-update-notice" class="app-update-notice" hidden><button id="update-badge" class="update-badge" type="button" title="打开软件更新">有新版本</button><button id="app-update-dismiss" class="app-update-dismiss" type="button" aria-label="关闭更新通知" title="稍后提醒">×</button></span>
       </div>
@@ -200,7 +201,29 @@ SPDX-License-Identifier: Apache-2.0 -->
         </details>
 
         <h2>本地智能</h2>
-        <p id="embedding-status" class="smart-status">资料检索：正在检查</p>
+        <div id="local-trust-card" class="local-trust-card" aria-label="本地隐私与硬件运行状态">
+          <div class="local-trust-head">
+            <span id="local-trust-shield" class="local-trust-shield" title="所有笔记、文档索引与模型推理均在本机运行，不上传云端"><span id="local-trust-dot" class="local-trust-dot" aria-hidden="true"></span><span id="local-trust-title">纯本机运行</span></span>
+            <span id="local-trust-badge" class="local-trust-zero">0 外联</span>
+          </div>
+          <p id="embedding-status" class="smart-status">资料检索：正在检查</p>
+          <div id="sidebar-dl-box" class="sidebar-dl-box" hidden>
+            <div class="sidebar-dl-row"><span id="sidebar-dl-text">正在后台准备深度引擎…</span><button id="sidebar-dl-action" type="button" class="sidebar-dl-link">暂停</button></div>
+            <progress id="sidebar-dl-progress" max="100" value="0"></progress>
+          </div>
+          <div class="perf-mode-quick-wrap">
+            <button id="sidebar-perf-btn" class="sidebar-perf-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="点击切换本机性能档位">
+              <span id="sidebar-perf-label">⚡ 自动识别</span>
+              <span class="sidebar-perf-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="perf-quick-menu" class="perf-quick-menu" role="menu" hidden>
+              <button type="button" class="perf-quick-option active" data-perf-mode="auto" role="menuitemradio" aria-checked="true"><span>⚡ 自动识别（推荐）</span><small>自动适配办公轻薄本或高配独显</small></button>
+              <button type="button" class="perf-quick-option" data-perf-mode="eco" role="menuitemradio" aria-checked="false"><span>🍃 办公静音省电</span><small>开会与多任务并行不卡顿、不转风扇</small></button>
+              <button type="button" class="perf-quick-option" data-perf-mode="balanced" role="menuitemradio" aria-checked="false"><span>⚖️ 均衡模式</span><small>兼顾日常办公响应与问答速度</small></button>
+              <button type="button" class="perf-quick-option" data-perf-mode="turbo" role="menuitemradio" aria-checked="false"><span>🚀 性能满血</span><small>释放多核与可用显卡最大加速能力</small></button>
+            </div>
+          </div>
+        </div>
 
         <h2>统计</h2>
         <div id="stats-panel" class="stats-panel"></div>
@@ -409,41 +432,153 @@ SPDX-License-Identifier: Apache-2.0 -->
           <p class="muted">上传后铺满整个背景，建议高分辨率图片。留空使用主题默认背景。</p>
         </section>
 
-        <section class="settings-panel-tab" data-tab="intelligence">
-          <label>AI 自动整理</label>
-          <div class="directory-row">
-            <label class="switch">
-              <input type="checkbox" id="ai-auto-apply" checked>
-              <span class="switch-slider"></span>
-            </label>
-            <span id="ai-mode-label" class="inline-muted">自动应用分类与标签</span>
-          </div>
-          <p class="muted">关闭后，AI 仅分析不覆盖你的手工分类，适合想完全自主管理分类的用户。</p>
-
-          <label>启动后后台预热智能问答</label>
-          <div class="directory-row">
-            <label class="switch">
-              <input type="checkbox" id="ai-warmup-on-start" checked>
-              <span class="switch-slider"></span>
-            </label>
-            <span id="ai-warmup-label" class="inline-muted">笔记和草稿就绪后，后台加载模型</span>
-          </div>
-
-          <label>本地模型状态</label>
-          <div class="directory-row">
-            <span id="model-status-text" class="inline-muted">查询中...</span>
-            <button id="unload-model-btn" type="button" class="ghost" disabled>当前未加载</button>
-          </div>
-          <p class="muted">办公时如需腾出内存，可手动释放模型；下次提问时会重新加载。未加载时没有可释放的模型内存。</p>
-
-          <details class="settings-model-advanced">
-            <summary>高级：切换兼容 GGUF 模型</summary>
-            <div class="directory-row">
-              <select id="llm-model-select" style="flex:1;"></select>
-              <button id="apply-model-btn" type="button" class="ghost">应用</button>
+        <section class="settings-panel-tab intel-prefs-sheet" data-tab="intelligence">
+          <div class="pref-row pref-row-head">
+            <div class="pref-copy">
+              <span class="pref-title">推理来源</span>
+              <span id="intel-source-sub" class="pref-sub">全部数据与模型推理留在本机，不发起外部联网</span>
             </div>
-            <p class="muted">首发默认使用内置 Qwen3-4B-Instruct-2507 Q4。仅建议选择已验证的指令型 GGUF 模型；切换后会在下次问答时重新加载，并应复测常用问题、引用和速度。</p>
-          </details>
+            <div id="intel-engine-mode-seg" class="pref-seg-track" role="tablist" aria-label="推理来源">
+              <button type="button" class="intel-mode-tab active" data-engine-mode="local" role="tab" aria-selected="true">本机引擎</button>
+              <button type="button" class="intel-mode-tab" data-engine-mode="remote" role="tab" aria-selected="false">外部服务</button>
+            </div>
+          </div>
+
+          <!-- 本机引擎设置组（平铺发丝分割线，无套盒） -->
+          <div id="local-engine-bento" class="pref-group provider-subpanel">
+            <div class="pref-row">
+              <div class="pref-copy">
+                <span class="pref-title">模型运行状态</span>
+                <span id="model-status-text" class="pref-sub">查询中…</span>
+              </div>
+              <div class="pref-actions">
+                <button id="toggle-gguf-drawer-btn" type="button" class="pref-btn">切换文件</button>
+                <button id="unload-model-btn" type="button" class="pref-btn" disabled>未加载</button>
+              </div>
+            </div>
+
+            <div id="local-gguf-panel" class="pref-drawer intel-collapsible-row" hidden>
+              <div class="pref-inline-control">
+                <select id="llm-model-select" aria-label="选择本机 GGUF 模型"></select>
+                <button id="apply-model-btn" type="button" class="pref-btn">应用</button>
+              </div>
+              <p class="pref-note">将兼容的 .gguf 权重放入 models 目录即可在此选用。</p>
+            </div>
+
+            <div id="lite-model-download-card" class="lite-model-download-card" hidden>
+              <div class="lite-dl-header">
+                <strong>离线总结模型尚未下载</strong>
+                <span id="lite-dl-percent" class="lite-dl-percent">约 2.3 GB</span>
+              </div>
+              <p id="lite-dl-desc" class="pref-note">当前可正常记笔记、识别图片与检索原文；需要本机离线总结时可后台下载。</p>
+              <progress id="lite-dl-progress" class="lite-dl-progress" max="100" value="0" hidden></progress>
+              <div class="pref-actions">
+                <button id="lite-dl-start-btn" type="button" class="pref-btn pref-btn-primary">后台下载</button>
+                <button id="lite-dl-cancel-btn" type="button" class="pref-btn" hidden>暂停</button>
+              </div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-copy">
+                <span class="pref-title">处理器调度</span>
+                <span id="hardware-profile-summary" class="pref-sub">正在检测处理器配置…</span>
+              </div>
+              <div id="performance-mode-group" class="pref-seg-track perf-segmented-group" role="radiogroup" aria-label="处理器调度档位">
+                <button type="button" class="perf-seg-btn active" data-perf-mode="auto" role="radio" aria-checked="true">自动</button>
+                <button type="button" class="perf-seg-btn" data-perf-mode="eco" role="radio" aria-checked="false">静音</button>
+                <button type="button" class="perf-seg-btn" data-perf-mode="balanced" role="radio" aria-checked="false">均衡</button>
+                <button type="button" class="perf-seg-btn" data-perf-mode="turbo" role="radio" aria-checked="false">满血</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 外部服务设置组（克制表单对齐，无彩色警示条与胶囊堆砌） -->
+          <div id="remote-provider-panel" class="pref-group provider-subpanel" hidden>
+            <div class="pref-form-grid">
+              <label for="ai-provider-select" class="pref-form-label">服务平台</label>
+              <div class="pref-form-control">
+                <select id="ai-provider-select">
+                  <optgroup label="国内平台">
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="qwen_cloud">阿里云百炼 (通义千问)</option>
+                    <option value="volcengine">火山方舟 (豆包)</option>
+                    <option value="moonshot">月之暗面 (Kimi)</option>
+                    <option value="zhipu">智谱开放平台 (GLM)</option>
+                    <option value="siliconflow">硅基流动 (SiliconFlow)</option>
+                  </optgroup>
+                  <optgroup label="国际与聚合平台">
+                    <option value="openai">OpenAI</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openrouter">OpenRouter (Claude / GPT)</option>
+                  </optgroup>
+                  <optgroup label="本机服务与企业网关">
+                    <option value="ollama">Ollama (本机免密)</option>
+                    <option value="lmstudio">LM Studio (本机免密)</option>
+                    <option value="intranet">企业内网网关</option>
+                    <option value="custom">自定义兼容接口</option>
+                  </optgroup>
+                </select>
+                <button id="toggle-custom-url-btn" type="button" class="pref-text-btn">接口地址</button>
+              </div>
+
+              <label for="remote-model-name" class="pref-form-label">模型名称</label>
+              <div class="pref-form-stack">
+                <div class="pref-form-control">
+                  <input id="remote-model-name" list="provider-model-datalist" type="text" placeholder="选择下方常用项或输入模型标识" autocomplete="off">
+                  <button id="probe-ollama-btn" type="button" class="pref-btn" hidden>检测本机</button>
+                  <datalist id="provider-model-datalist"></datalist>
+                </div>
+                <div id="vendor-model-pills" class="vendor-model-pills"></div>
+                <div id="ollama-model-chips" class="ollama-model-chips" hidden></div>
+              </div>
+
+              <label id="remote-url-label" for="remote-base-url" class="pref-form-label intel-collapsible-row" hidden>接口地址</label>
+              <div id="remote-url-row" class="pref-form-control intel-collapsible-row" hidden>
+                <input id="remote-base-url" type="url" placeholder="https://api.openai.com/v1" autocomplete="off">
+              </div>
+
+              <label id="remote-api-key-label" for="remote-api-key" class="pref-form-label">访问密钥</label>
+              <div id="remote-key-field" class="pref-form-control">
+                <input id="remote-api-key" type="password" placeholder="输入 API Key" autocomplete="new-password">
+                <button id="test-provider-btn" type="button" class="pref-btn">测试</button>
+                <button id="save-provider-btn" type="button" class="pref-btn pref-btn-primary">启用</button>
+              </div>
+            </div>
+            <p id="provider-save-status" class="pref-status-line" role="status"></p>
+          </div>
+
+          <!-- 自动化偏好与客户端连接（统一极简行式排版） -->
+          <div class="pref-group">
+            <div class="pref-row">
+              <div class="pref-copy">
+                <span class="pref-title">新笔记自动归类打标</span>
+                <span id="ai-mode-label" class="pref-sub">保存后自动补充建议分类与标签</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="ai-auto-apply" checked>
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-copy">
+                <span class="pref-title">启动后后台预热</span>
+                <span id="ai-warmup-label" class="pref-sub">界面就绪后静默加载推理模型</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="ai-warmup-on-start" checked>
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-copy">
+                <span class="pref-title">MCP 客户端接入</span>
+                <span class="pref-sub">在 Claude Desktop 或 Cursor 中检索本机笔记<span id="mcp-copy-status" hidden></span></span>
+              </div>
+              <button id="copy-mcp-config-btn" type="button" class="pref-btn">复制配置</button>
+            </div>
+          </div>
         </section>
 
         <section class="settings-panel-tab" data-tab="data">
@@ -528,6 +663,7 @@ SPDX-License-Identifier: Apache-2.0 -->
         </div>
         <div class="graph-stage">
           <canvas id="graph-canvas" aria-label="笔记关系图：彩色圆点为笔记，绿色圆点为标签，连线表示已有双链或标签关系"></canvas>
+          <aside id="graph-hover-card" class="graph-hover-card hidden" aria-hidden="true"></aside>
           <p id="graph-empty" class="graph-empty hidden" role="status"></p>
         </div>
         <footer class="graph-footer">
@@ -536,9 +672,9 @@ SPDX-License-Identifier: Apache-2.0 -->
             <button id="graph-zoom-out" class="ghost" type="button" aria-label="缩小图谱">−</button>
             <output id="graph-zoom-value" aria-label="当前缩放">100%</output>
             <button id="graph-zoom-in" class="ghost" type="button" aria-label="放大图谱">+</button>
-            <button id="graph-reset-view" class="ghost" type="button" title="恢复默认大小和位置">复位</button>
+            <button id="graph-reset-view" class="ghost" type="button" title="自适应全览图谱">适配视图</button>
           </div>
-          <p id="graph-node-status" class="graph-node-status" aria-live="polite">拖动节点 · 滚轮缩放 · 点击笔记打开原文</p>
+          <p id="graph-node-status" class="graph-node-status" aria-live="polite">拖动画布平移 · 滚轮缩放 · 悬停聚焦 · 点击笔记打开原文</p>
           <span class="graph-readonly">仅呈现已有标签和双链</span>
         </footer>
       </div>
@@ -596,6 +732,10 @@ SPDX-License-Identifier: Apache-2.0 -->
           <p><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> 命令面板</p>
           <p><kbd>Esc</kbd> 多级回退</p>
           <p class="muted">详细快捷键见设置面板。</p>
+          <label id="onboarding-lite-bootstrap" class="onboarding-lite-bootstrap" hidden>
+            <input id="onboarding-auto-prepare-model" type="checkbox" checked>
+            <span>在后台自动准备离线深度总结引擎（期间可正常记笔记、搜资料与查原文）</span>
+          </label>
         </div>
         <div class="onboarding-nav">
           <button id="onboarding-prev" type="button" class="ghost" disabled>上一步</button>
@@ -622,6 +762,8 @@ SPDX-License-Identifier: Apache-2.0 -->
     <p id="ask-source-count" class="muted" role="status"></p>
     <div class="ask-source-actions"><button id="ask-source-cancel" class="ghost" type="button">取消</button><button id="ask-source-apply" type="button" disabled>应用范围</button></div>
   </dialog>
+  <div id="citation-peek-popover" class="citation-peek-popover" role="tooltip" hidden></div>
+  <div id="compilation-cart-bar" class="compilation-cart-bar" aria-label="资料汇编暂存篮" hidden></div>
   <script>
     void window.PocketStartup.loadScripts([
       '/ask-scope.js?v=20261118-default-all',
@@ -630,8 +772,8 @@ SPDX-License-Identifier: Apache-2.0 -->
       '/import-cache.js?v=20261108',
       '/imports.js?v=20261117-feedback',
       '/editor-color-palette.js?v=20261118-office-compact-3',
-      '/app.js?v=20261119-draft-toolbar',
-      '/graph-light.js?v=20261117-graph-140',
+      '/app.js?v=20261205-md-inline',
+      '/graph-light.js?v=20261205-graph-polish',
       '/office-tools.js?v=20261111-feedback2',
       '/app-update.js?v=110-full-package-help'
     ]);

@@ -112,6 +112,8 @@ def inspect_worker(path: Path) -> dict:
             digest = hashlib.sha256()
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 digest.update(chunk)
+            from pocket_memory.update_trace import file_hashed
+            file_hashed(stream.tell())
             # Do not accept a file changed while it was inspected.
             after = path.stat()
             if (after.st_size, after.st_mtime_ns, after.st_ino) != (info.st_size, info.st_mtime_ns, info.st_ino):

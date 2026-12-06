@@ -112,7 +112,7 @@ def prepare(built_app: Path, model_source: Path, destination: Path, *,
             schema_id: str, executor: str = 'main-exe-v1',
             bridge_worker_receipt: Path | None = None,
             verified_executable_hashes: dict | None = None) -> dict:
-    if mode not in ('full', 'update') or not version.strip() or not schema_id.strip():
+    if mode not in ('full', 'lite', 'update') or not version.strip() or not schema_id.strip():
         raise ValueError('需要有效的交付类型、版本和数据兼容标识。')
     built_app, model_source, destination = (p.absolute() for p in
                                             (built_app, model_source, destination))
@@ -240,22 +240,34 @@ def prepare(built_app: Path, model_source: Path, destination: Path, *,
         copied_worker = require_worker(program_root / WORKER_RELATIVE_PATH)
         if any(copied_worker[key] != worker[key] for key in ('size', 'sha256')):
             raise ValueError('交付更新组件复制校验失败。')
-    if mode == 'full':
-        for source, item in models:
+    if mode in ('full', 'lite'):
+        bundled_models = (
+            models if mode == 'full'
+            else [(source, item) for source, item in models if not item['path'].lower().endswith('.gguf')]
+        )
+        bundled_records = [item for _, item in sorted(bundled_models, key=lambda pair: pair[1]['path'])]
+        for source, item in bundled_models:
             target = destination / 'models' / item['path']
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             if digest(target) != item['sha256']:
                 raise ValueError(f'模型复制校验失败：{item["path"]}')
+        installed_manifest = dict(manifest, model_requirements=bundled_records) if mode == 'lite' else manifest
+        receipt_payload = {
+            'schema_version': 1,
+            'app_id': 'pocket-memory',
+            'version': version,
+            'data_schema_id': schema_id,
+            'manifest': installed_manifest,
+        }
+        if mode == 'lite':
+            receipt_payload['edition'] = 'lite'
         # Keep schema declaration separate from the application's user config.
         receipt = destination / '.pocket-memory-update' / 'installed.json'
         receipt.parent.mkdir()
-        receipt.write_text(json.dumps({'schema_version': 1, 'app_id': 'pocket-memory',
-                                      'version': version, 'data_schema_id': schema_id,
-                                      'manifest': manifest},
-                                     ensure_ascii=False, indent=2), encoding='utf-8')
+        receipt.write_text(json.dumps(receipt_payload, ensure_ascii=False, indent=2), encoding='utf-8')
         (destination / 'model-resources.json').write_text(
-            json.dumps(model_records, ensure_ascii=False, indent=2), encoding='utf-8')
+            json.dumps(bundled_records, ensure_ascii=False, indent=2), encoding='utf-8')
     else:
         (destination / 'update-manifest.json').write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -265,10 +277,15 @@ def prepare(built_app: Path, model_source: Path, destination: Path, *,
             '沿用本机模型、笔记和配置，启动检查失败自动回退。无需选择目录。\n'
             '请勿手工覆盖 _internal。本包不包含模型，不是首次安装包。\n',
             encoding='utf-8')
+    omitted_model_bytes = (
+        sum(item['size'] for _, item in models) if mode == 'update'
+        else sum(item['size'] for _, item in models if item['path'].lower().endswith('.gguf')) if mode == 'lite'
+        else 0
+    )
     result = {'mode': mode, 'version': version, 'executor': executor,
             'manifest_schema': manifest['schema_version'], 'program_files': len(files),
-            'model_files': len(models), 'model_bytes_omitted':
-            sum(item['size'] for _, item in models) if mode == 'update' else 0,
+            'model_files': len(models) if mode != 'lite' else len(bundled_models),
+            'model_bytes_omitted': omitted_model_bytes,
             'omitted_non_program_files': omitted, 'destination': str(destination)}
     if executor == 'legacy-bridge':
         result['bridge_worker_receipt_sha256'] = digest(bridge_worker_receipt)
@@ -281,7 +298,7 @@ def main(argv=None):
     parser.add_argument('--model-source', type=Path, required=True)
     parser.add_argument('--destination', type=Path, required=True)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--mode', choices=['full', 'update'], required=True)
+    parser.add_argument('--mode', choices=['full', 'lite', 'update'], required=True)
     parser.add_argument('--updater-exe', type=Path)
     parser.add_argument('--executor', choices=['main-exe-v1', 'standalone', 'legacy-bridge'], default='main-exe-v1',
                         help='Default: v2; standalone: old builds; legacy-bridge: verified v2 build in an update-only v1 envelope.')

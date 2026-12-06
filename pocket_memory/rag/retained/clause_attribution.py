@@ -201,10 +201,201 @@ def diagnose(response):
                 semantic_verified=False, new_generations=0)
 
 
-def reconcile(response, apply_guard, *, apply_exact_units=False):
+def reconcile_record_provenance(question, response, apply_guard):
+    """Attach an uncited provided_source only when an answer unit states a row key
+    and cell value uniquely present in that source and absent from cited sources."""
+    if response.get('trace', {}).get('finish_reason', 'stop') != 'stop':
+        return response
+    if not response.get('citation_validation', {}).get('passed') or not response.get('sources'):
+        return response
+    raw = response.get('trace', {}).get('answer_before_citation_guard') or ''
+    provided = response.get('provided_sources') or []
+    if not raw or len(provided) < 2:
+        return response
+    cited_indices = {int(m) for m in re.findall(r'\[(\d+)\]', raw)}
+    by_idx = {s['index']: s for s in provided if 'index' in s}
+    cited_sources = [by_idx[i] for i in cited_indices if i in by_idx]
+    if not cited_sources:
+        return response
+    from ..markdown_table_spans import (
+        parse_document_kv_tables,
+        parse_markdown_tables,
+        _cell_supported_in_text,
+        _has_role_swap,
+        _norm_plain,
+        _strip_formula_suffix,
+    )
+    def _has_table_block(src: dict) -> bool:
+        ev_txt = str(src.get('evidence', ''))
+        return bool(parse_markdown_tables(ev_txt) or parse_document_kv_tables(ev_txt))
+
+    cited_doc_keys = {(s.get('source_type'), s.get('source_id')) for s in cited_sources}
+    cited_table_doc_keys = {
+        (s.get('source_type'), s.get('source_id'))
+        for s in cited_sources if _has_table_block(s)
+    }
+    cited_blob = '\n'.join(
+        str(s.get('title', '')) + '\n' + str(s.get('evidence', ''))
+        for s in cited_sources
+    )
+    cited_plain = _norm_plain(cited_blob)
+    cited_body_plain = _norm_plain('\n'.join(str(s.get('evidence', '')) for s in cited_sources))
+    uncited = [
+        s for s in provided
+        if s.get('index') not in cited_indices
+        and (
+            (s.get('source_type'), s.get('source_id')) not in cited_doc_keys
+            or (_has_table_block(s) and (s.get('source_type'), s.get('source_id')) not in cited_table_doc_keys)
+            or (len(_norm_plain(str(s.get('evidence', '')))) >= 12
+                and _norm_plain(str(s.get('evidence', ''))) not in cited_body_plain)
+        )
+    ]
+    if not uncited:
+        return response
+    q_plain = _norm_plain(question or '')
+
+    def _bigrams(s: str) -> set[str]:
+        return {s[i:i + 2] for i in range(len(s) - 1)}
+
+    cited_bg = _bigrams(cited_body_plain)
+
+    pieces, _ = units(raw)
+    if not pieces:
+        return response
+
+    edits = []
+    actions = []
+    for unit in pieces:
+        u_text = unit['content']
+        u_plain = _norm_plain(u_text)
+        if len(u_plain) < 6:
+            continue
+        u_bg = _bigrams(u_plain)
+        matched_uncited = []
+        for cand in uncited:
+            ev = str(cand.get('evidence', ''))
+            cand_title_ev = str(cand.get('title', '')) + '\n' + ev
+            other_plain = _norm_plain('\n'.join(
+                str(o.get('evidence', '')) for o in provided if o.get('index') != cand.get('index')
+            ))
+            found_row = False
+            tables = parse_markdown_tables(ev) + parse_document_kv_tables(ev)
+            for tbl in tables:
+                headers = tbl['headers']
+                for row in tbl['rows']:
+                    cells = [_strip_formula_suffix(c) for c in row['cells']]
+                    if _has_role_swap(headers, cells, u_text):
+                        continue
+                    unique_keys = [
+                        c_idx for c_idx, val in enumerate(cells)
+                        if len(_norm_plain(val)) >= 2
+                        and _norm_plain(val) in u_plain
+                        and _norm_plain(val) not in cited_body_plain
+                        and _norm_plain(val) not in other_plain
+                    ]
+                    if not unique_keys:
+                        continue
+                    other_cols = [
+                        c_idx for c_idx, (h, val) in enumerate(zip(headers, cells))
+                        if c_idx not in unique_keys and _cell_supported_in_text(h, val, u_text)
+                    ]
+                    if len(unique_keys) >= 2 or other_cols:
+                        found_row = True
+                        break
+                if found_row:
+                    break
+            # Check unique 6+ char non-question verbatim evidence phrase from an uncited note,
+            # subject to strict polarity, waiver, and condition compatibility (Probe P2).
+            def _prose_polarity_compatible(claim_txt: str, source_txt: str) -> bool:
+                from .reading_contract import unwitnessed_waiver
+                if unwitnessed_waiver(claim_txt, source_txt):
+                    return False
+                prohib_re = re.compile(r'不得|不能|不可|严禁|禁止|不准|不予')
+                perm_re = re.compile(r'可以|允许|准予|可提前|可直接')
+                cond_re = re.compile(r'除非|仅当|只有|仅限|但(?:是)?')
+                src_prohib = bool(prohib_re.search(source_txt))
+                clm_prohib = bool(prohib_re.search(claim_txt))
+                if src_prohib and (perm_re.search(claim_txt) or not clm_prohib):
+                    return False
+                if clm_prohib and not src_prohib and perm_re.search(source_txt):
+                    return False
+                for cm in cond_re.findall(source_txt):
+                    if not cond_re.search(claim_txt):
+                        return False
+                return True
+
+            if not found_row and len(provided) <= 6 and _prose_polarity_compatible(u_text, ev):
+                cand_plain = _norm_plain(ev)
+                match = difflib.SequenceMatcher(None, u_plain, cand_plain, autojunk=False).find_longest_match()
+                if match.size >= 6:
+                    frag = u_plain[match.a:match.a + match.size]
+                    if frag not in cited_body_plain and frag not in other_plain and frag not in q_plain:
+                        found_row = True
+            # Same-venue paired policy + log note: when len(provided)==2 and both share a
+            # venue/project prefix ("X · ..."), bind the uncited policy note if the unit
+            # uses >=2 domain bigrams from that policy note absent from the cited log body.
+            if not found_row and len(provided) == 2 and '·' in str(cand.get('title', '')) and _prose_polarity_compatible(u_text, ev):
+                prefix = str(cand.get('title', '')).split('·', 1)[0].strip()
+                if prefix and all(str(s.get('title', '')).startswith(prefix) for s in cited_sources):
+                    cand_bg = _bigrams(_norm_plain(cand_title_ev))
+                    exclusive_hits = (u_bg - cited_bg) & cand_bg
+                    if len(exclusive_hits) >= 2 and len(u_bg & cand_bg) >= 4:
+                        found_row = True
+            # Partial-amendment preservation co-premise ("其余...照原章办理 / 其他...不变"):
+            # when question asks if an unchanged peer item moved to a new location/time on a post-cutover date,
+            # and the answer states it did NOT change / still follows old rule, co-attach the preservation clause!
+            if (not found_row
+                    and re.search(r'(?:其余|其他|未列明)[^。；;\n]{0,12}(?:照原章|不变|仍按原|沿用原)', ev)
+                    and re.search(r'没有改|未改|不需要改|不用改|不改|仍按|照原章|办法不变|原规定', u_text)
+                    and not re.search(r'(?:其余|其他|未列明)[^。；;\n]{0,12}(?:照原章|不变|仍按原|沿用原)', cited_blob)):
+                found_row = True
+            # Cross-source bound quota rule co-premise (e.g. stating net used=31 from 35-4 requires citing the deduction rule)
+            if not found_row:
+                from ..ledger_semantics import bind_cross_source_ledger
+                bound_q = bind_cross_source_ledger(question, provided)
+                if bound_q is not None and cand.get('index') == bound_q.get('rule_index'):
+                    u_nums = {
+                        float(x) if '.' in x else int(x)
+                        for x in re.findall(r'(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?![A-Za-z0-9.])', re.sub(r'\[\d+\]', '', u_text))
+                    }
+                    if bound_q['mode'] in ('gross_includes_exempt', 'already_net') and (bound_q['used'] in u_nums or bound_q['remaining'] in u_nums):
+                        found_row = True
+            if found_row:
+                matched_uncited.append(cand['index'])
+        if len(matched_uncited) == 1:
+            idx = matched_uncited[0]
+            if unit['refs']:
+                at = unit['refs'][-1]['end']
+            else:
+                at = unit['end']
+                while at > unit['start'] and raw[at - 1].isspace():
+                    at -= 1
+                if at > unit['start'] and raw[at - 1] in '。！？；;':
+                    at -= 1
+            edits.append((at, f'[{idx}]'))
+            actions.append({'kind': 'verified_table_record_add', 'provided_index': idx, 'start': unit['start'], 'end': unit['end']})
+
+    if not edits:
+        return response
+    edited = raw
+    for at, value in sorted(edits, reverse=True):
+        edited = edited[:at] + value + edited[at:]
+    assert CITE.sub('', edited) == CITE.sub('', raw)
+    pending = copy.deepcopy(response)
+    pending['answer'] = edited
+    for key in ('citation_validation', 'answer_status', 'retrieved_evidence'):
+        pending.pop(key, None)
+    pending['sources'] = []
+    updated = apply_guard(pending, repair_callback=None)
+    updated['trace']['record_provenance_actions'] = actions
+    return updated
+
+
+def reconcile(response, apply_guard, *, apply_exact_units=False, question=''):
     """Keep preserved fixes; new unit edits require explicit offline acceptance."""
     original = copy.deepcopy(response)
     base = exact.reconcile(original, apply_guard)
+    base = reconcile_record_provenance(question, base, apply_guard)
     analysis = diagnose(base)
     if not apply_exact_units:
         return base, analysis

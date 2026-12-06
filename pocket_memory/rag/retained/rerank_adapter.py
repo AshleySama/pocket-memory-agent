@@ -5,26 +5,28 @@
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import threading
 from pathlib import Path
 
+import numpy as np
 import onnxruntime as ort
-from tokenizers import BertWordPieceTokenizer
+from tokenizers import BertWordPieceTokenizer, Tokenizer
 from flashrank import Ranker, RerankRequest
 
 from ..performance import metric, span, timed
 
 MODEL = 'ms-marco-MultiBERT-L-12'
 TOKENIZER_PROTOCOL = 'original-vocab-bert-wordpiece-v1'
+DYNAMIC_BATCH_SIZE = 8
 
 
 class _LocalRanker(Ranker):
     """Initialize only the attributes used by FlashRank 0.2.10's rerank.
 
-    Keep the upstream tokenization/inference/scoring method unchanged. Its
-    initializer would create an extra session and load the unrelated tokenizer
-    shipped in tokenizer.json, both of which the retained adapter replaced.
+    Uses sequential Rust tokenization (avoiding Rayon 20-thread pool spin) and
+    tight per-batch padding without spinning extra ORT graph-rewriter threads.
     """
 
     def __init__(self, model_dir, tokenizer):
@@ -33,14 +35,60 @@ class _LocalRanker(Ranker):
         self.cache_dir = self.model_dir.parent
         self.llm_model = None
         self.tokenizer = tokenizer
+        self._dynamic_tokenizer = Tokenizer.from_str(tokenizer.to_str())
+        self._dynamic_tokenizer.no_padding()
         model = self.model_dir / 'flashrank-MultiBERT-L12_Q.onnx'
         assert model.is_file(), 'Local reranker absent; no inference-time downloads'
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 4
+        from pocket_memory.hardware_profile import resolve_hardware_profile
+        hw = resolve_hardware_profile()
+        options.intra_op_num_threads = hw.rerank_threads
         options.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(
-            str(model), sess_options=options, providers=['CPUExecutionProvider'])
+        try:
+            self.session = ort.InferenceSession(
+                str(model), sess_options=options, providers=list(hw.ort_providers))
+        except Exception:
+            self.session = ort.InferenceSession(
+                str(model), sess_options=options, providers=['CPUExecutionProvider'])
+        self._input_names = {item.name for item in self.session.get_inputs()}
         metric('rerank.session_creations')
+
+    def score_texts(self, query, texts, batch_size=DYNAMIC_BATCH_SIZE):
+        if not texts:
+            return []
+        encoded = [self._dynamic_tokenizer.encode(query, text) for text in texts]
+        scores = [0.0] * len(texts)
+        need_type_ids = 'token_type_ids' in self._input_names
+        for start in range(0, len(texts), batch_size):
+            idxs = list(range(start, min(len(texts), start + batch_size)))
+            max_len = max(len(encoded[i].ids) for i in idxs)
+            bsz = len(idxs)
+            input_ids = np.zeros((bsz, max_len), dtype=np.int64)
+            attention_mask = np.zeros((bsz, max_len), dtype=np.int64)
+            token_type_ids = np.zeros((bsz, max_len), dtype=np.int64) if need_type_ids else None
+            has_nonzero_type = False
+            for row_idx, item_idx in enumerate(idxs):
+                enc = encoded[item_idx]
+                length = len(enc.ids)
+                input_ids[row_idx, :length] = enc.ids
+                attention_mask[row_idx, :length] = enc.attention_mask
+                if need_type_ids:
+                    token_type_ids[row_idx, :length] = enc.type_ids
+                    if not has_nonzero_type and any(enc.type_ids):
+                        has_nonzero_type = True
+            feeds = {'input_ids': input_ids, 'attention_mask': attention_mask}
+            if need_type_ids and has_nonzero_type:
+                feeds['token_type_ids'] = token_type_ids
+            logits = self.session.run(None, feeds)[0]
+            if logits.shape[1] == 1:
+                batch_scores = 1.0 / (1.0 + np.exp(-logits.flatten()))
+            else:
+                shifted = logits - np.max(logits, axis=1, keepdims=True)
+                exp_logits = np.exp(shifted)
+                batch_scores = exp_logits[:, 1] / np.sum(exp_logits, axis=1)
+            for item_idx, val in zip(idxs, batch_scores):
+                scores[item_idx] = float(val)
+        return scores
 
 
 class Reranker:
@@ -53,6 +101,8 @@ class Reranker:
         self._ranker = None
         self._tokenizer = None
         self._cache = None
+        self._manifest_cache = None
+        self._mem_scores = {}
         self._lock = threading.RLock()
         self._model_owner = model_owner
 
@@ -91,11 +141,21 @@ class Reranker:
                     self._ranker = _LocalRanker(self.model_dir, self.get_tokenizer())
             return self._ranker
 
+    def _read_manifest(self):
+        st = self.manifest.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        if self._manifest_cache is None or self._manifest_cache[0] != stamp:
+            self._manifest_cache = (stamp, self.manifest.read_text('utf-8'))
+        return self._manifest_cache[1]
+
     def _get_cache(self):
         if self._cache is None:
             with span('rerank.cache_open'):
                 cache = sqlite3.connect(self.cache_dir / 'reranker-cache.sqlite', check_same_thread=False)
                 try:
+                    cache.execute('PRAGMA journal_mode = WAL')
+                    cache.execute('PRAGMA synchronous = NORMAL')
+                    cache.execute('PRAGMA temp_store = MEMORY')
                     cache.execute('CREATE TABLE IF NOT EXISTS scores (key TEXT PRIMARY KEY, score REAL NOT NULL)')
                 except Exception:
                     cache.close()
@@ -111,45 +171,70 @@ class Reranker:
             if not passages:
                 return []
             cache = self._get_cache()
-            manifest = self.manifest.read_text('utf-8')
-            pending = []
+            manifest = self._read_manifest()
+            pending_by_key = {}
+            pending_order = []
             scores = {}
             keys = {}
             hits = misses = 0
             with span('rerank.sql'):
                 for passage in passages:
-                    # Preserve the persisted key protocol and the original ID
-                    # mapping, including the original handling of repeated IDs.
-                    key = hashlib.sha256((TOKENIZER_PROTOCOL + '\n' + manifest + '\n' + question + '\n' + passage['text']).encode()).hexdigest()
+                    norm_text = passage['text'].strip()
+                    key = hashlib.sha256((TOKENIZER_PROTOCOL + '\n' + manifest + '\n' + question + '\n' + norm_text).encode()).hexdigest()
                     keys[passage['id']] = key
-                    row = cache.execute('SELECT score FROM scores WHERE key=?', (key,)).fetchone()
-                    if row is not None:
-                        scores[passage['id']] = row[0]
+                    cached_val = self._mem_scores.get(key)
+                    if cached_val is None:
+                        row = cache.execute('SELECT score FROM scores WHERE key=?', (key,)).fetchone()
+                        if row is not None:
+                            cached_val = float(row[0])
+                            self._mem_scores[key] = cached_val
+                    if cached_val is not None:
+                        scores[passage['id']] = cached_val
                         hits += 1
                     else:
-                        pending.append(dict(passage))
                         misses += 1
+                        if key not in pending_by_key:
+                            pending_by_key[key] = {'text': norm_text, 'ids': [passage['id']]}
+                            pending_order.append(key)
+                        else:
+                            pending_by_key[key]['ids'].append(passage['id'])
             metric('rerank.cache_hits', hits)
             metric('rerank.cache_misses', misses)
-            if pending:
+            if pending_order:
                 ranker = self.get_ranker()
-                # The real ONNX scorer is batch-shape sensitive. Keep every
-                # original pending passage, order and batch boundary, including
-                # duplicate texts. Do not reuse a score across pending IDs.
-                for start in range(0, len(pending), 8):
-                    batch = pending[start:start + 8]
-                    metric('rerank.inferred_pairs', len(batch))
+                if isinstance(ranker, _LocalRanker):
+                    texts = [pending_by_key[k]['text'] for k in pending_order]
+                    metric('rerank.inferred_pairs', len(texts))
                     with span('rerank.inference'):
-                        result = ranker.rerank(RerankRequest(
-                            query=question, passages=batch))
+                        computed = ranker.score_texts(question, texts)
                     with span('rerank.sql'):
-                        for passage in result:
-                            value = float(passage['score'])
-                            scores[passage['id']] = value
-                            cache.execute('INSERT OR REPLACE INTO scores VALUES (?,?)',
-                                          (keys[passage['id']], value))
-            with span('rerank.sql'):
-                cache.commit()
+                        rows_to_insert = []
+                        for key, value in zip(pending_order, computed):
+                            self._mem_scores[key] = value
+                            rows_to_insert.append((key, value))
+                            for pid in pending_by_key[key]['ids']:
+                                scores[pid] = value
+                        cache.executemany('INSERT OR REPLACE INTO scores VALUES (?,?)', rows_to_insert)
+                        cache.commit()
+                else:
+                    flat_pending = [
+                        {'id': key, 'text': pending_by_key[key]['text']}
+                        for key in pending_order
+                    ]
+                    for start in range(0, len(flat_pending), 8):
+                        batch = flat_pending[start:start + 8]
+                        metric('rerank.inferred_pairs', len(batch))
+                        with span('rerank.inference'):
+                            result = ranker.rerank(RerankRequest(query=question, passages=batch))
+                        with span('rerank.sql'):
+                            for item in result:
+                                key = item['id']
+                                value = float(item['score'])
+                                self._mem_scores[key] = value
+                                for pid in pending_by_key[key]['ids']:
+                                    scores[pid] = value
+                                cache.execute('INSERT OR REPLACE INTO scores VALUES (?,?)', (key, value))
+                            cache.commit()
             # Sorting the original sequence retains input order for equal scores.
             return sorted([dict(passage, score=scores[passage['id']]) for passage in passages],
                           key=lambda passage: passage['score'], reverse=True)

@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from pocket_memory.chunking import split_note_text
 from pocket_memory.rag.intent import Intent, IntentResult, IntentRouter
+from pocket_memory.rag.query import QueryResolver
 
 
 @dataclass(frozen=True)
@@ -3598,7 +3599,7 @@ class RagPipeline:
         those can be genuine concepts and still need explanatory evidence.
         Contract, order, ticket, asset and incident IDs conventionally use an
         uppercase hyphenated token containing at least one digit.  The digit
-        need not be the first character after the hyphen (``SN-A17`` is valid).
+        need not be the first character after the hyphen (``ID-X99`` is valid).
         """
         candidates = re.findall(
             r"(?<![A-Za-z0-9_])[A-Z]{2,}[A-Z0-9_]*(?:-[A-Z0-9_]+)+(?![A-Za-z0-9_])",
@@ -5900,7 +5901,96 @@ class RagPipeline:
             ]
             terms = cls._claim_support_terms(claim["text"])
             matched_terms = cls.matched_terms(evidence, terms) if evidence else []
-            if not cited or invalid or unsupported_markers:
+            claim_txt_s = str(claim["text"] or "")
+            ev_txt_s = str(evidence or "")
+            m_place_neg = re.search(
+                r"(?:未提及|未说明|未明确|未记载|没有提及|没有说明)(?:(?P<it>[\u4e00-\u9fffA-Za-z0-9]{2,10}?)的)?[^。！？!?\n]*(?:归还地点|放回地点|放回位置|存放地点|存放位置|放置地点|放置位置|收纳位置)",
+                claim_txt_s,
+            )
+            neg_item_ok = bool(
+                m_place_neg
+                and (not m_place_neg.group("it") or re.sub(r"^(?:具体|相关|该|此)", "", m_place_neg.group("it")).strip() in ev_txt_s)
+            )
+            contradicts_placement = (
+                neg_item_ok
+                and bool(re.search(r"(?:放回|放入|放进|放至|放在|交回|交到|交至|送回|送到|归还至|归还到|收进|挂回|置于)[\u4e00-\u9fffA-Za-z0-9]{2,18}", ev_txt_s))
+            )
+            table_entity_mismatch = False
+            if cited_sources and any("|" in str(s.get("evidence", "")) or "表头：" in str(s.get("evidence", "")) for s in cited_sources):
+                from .markdown_table_spans import (
+                    _competing_key_columns,
+                    _norm_plain,
+                    _strip_formula_suffix,
+                    parse_document_kv_tables,
+                    parse_markdown_tables,
+                )
+                from .ledger_semantics import _is_identifier_col
+                ctx_tab_check = f"{question or ''}；{claim_txt_s}"
+                claim_plain_check = _norm_plain(claim_txt_s)
+                target_nums: set[float] = set()
+                foreign_nums: set[float] = set()
+                foreign_entities_unmentioned: set[str] = set()
+                prose_nums: set[float] = set()
+                for s_c in cited_sources:
+                    ev_sc = str(s_c.get("evidence", ""))
+                    tbls_sc = parse_document_kv_tables(ev_sc) + parse_markdown_tables(ev_sc)
+                    if not tbls_sc:
+                        for num_s in re.findall(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?![A-Za-z0-9.])", ev_sc):
+                            prose_nums.add(float(num_s))
+                        continue
+                    for tbl_sc in tbls_sc:
+                        hdrs_sc = tbl_sc["headers"]
+                        rows_sc = tbl_sc["rows"]
+                        if len(rows_sc) < 2:
+                            continue
+                        clean_rows_sc = [[_strip_formula_suffix(c).strip() for c in r["cells"]] for r in rows_sc if len(r["cells"]) == len(hdrs_sc)]
+                        if len(clean_rows_sc) != len(rows_sc):
+                            continue
+                        comp_k = _competing_key_columns(hdrs_sc, clean_rows_sc, ctx_tab_check, question=question or "")
+                        if not comp_k:
+                            continue
+                        for crow in clean_rows_sc:
+                            is_target = all(
+                                _norm_plain(crow[ci]) in allowed_vs
+                                for ci, allowed_vs in comp_k.items()
+                            )
+                            row_nums = {
+                                float(m_n.group(1))
+                                for ci, cell_v in enumerate(crow)
+                                if not _is_identifier_col(hdrs_sc[ci])
+                                for m_n in [re.fullmatch(r"(\d+(?:\.\d+)?)(?:[\u4e00-\u9fff]{0,2})", cell_v.replace(",", ""))]
+                                if m_n
+                            }
+                            if is_target:
+                                target_nums.update(row_nums)
+                            else:
+                                foreign_nums.update(row_nums)
+                                for ci in comp_k:
+                                    fv_norm = _norm_plain(crow[ci])
+                                    if fv_norm and fv_norm not in claim_plain_check:
+                                        foreign_entities_unmentioned.add(fv_norm)
+                if foreign_nums and foreign_entities_unmentioned:
+                    q_nums_set = {float(x) for x in re.findall(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?![A-Za-z0-9.])", str(question or ""))}
+                    derived_nums: set[float] = set()
+                    t_list = list(target_nums)
+                    for i_t, a_t in enumerate(t_list):
+                        for b_t in t_list[i_t + 1:]:
+                            derived_nums.update({a_t + b_t, abs(a_t - b_t), a_t * b_t})
+                    allowed_nums = target_nums | prose_nums | q_nums_set | derived_nums
+                    foreign_only = foreign_nums - allowed_nums
+                    if foreign_only:
+                        # Strip calendar dates and clock times from claim before checking operand numbers
+                        claim_no_dt = re.sub(r"\d{4}年|\d{1,2}月\d{1,2}[日号]|\d{1,2}:\d{2}", " ", claim_txt_s)
+                        for m_cn in re.finditer(r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)(?![A-Za-z0-9.])", claim_no_dt):
+                            v_cn = float(m_cn.group(1))
+                            if v_cn in foreign_only:
+                                before_ctx = claim_no_dt[max(0, m_cn.start() - 16):m_cn.start()]
+                                if re.search(r"而非|不是|不借用|不得借用|严禁借用|仅有|表内仅有|属于", before_ctx):
+                                    continue
+                                table_entity_mismatch = True
+                                if m_cn.group(1) not in unsupported_markers:
+                                    unsupported_markers.append(m_cn.group(1))
+            if not cited or invalid or unsupported_markers or contradicts_placement or table_entity_mismatch:
                 status = "unsupported"
             elif matched_terms:
                 status = "supported"
@@ -7638,7 +7728,7 @@ class RagPipeline:
         )
 
     @classmethod
-    def requires_clarification(cls, question: str) -> bool:
+    def requires_clarification(cls, question: str, *, title_match=None) -> bool:
         """Detect a source-bound question whose subject is missing.
 
         Single-turn retrieval must not silently choose one contract, project or
@@ -7649,15 +7739,19 @@ class RagPipeline:
         text = str(question or "").strip()
         if cls.explicit_entity_terms(text) or cls.relationship_source_terms(text):
             return False
+        if QueryResolver.is_unbound_pronoun_query(text) or QueryResolver.is_subjectless_field_ellipsis(text):
+            return True
         compact = re.sub(r"\s+", "", text)
-        deictic_object = re.search(
+        deictic_objects = re.finditer(
             r"(?:这个|那个|该|此|这份|那份|这项|那项|这笔|那笔|这条|那条)"
-            r"(?:Agent|智能体|合同|项目|审批|风险|期限|日期|时间|条款|金额|方案|流程|规则|记录|文件|文档|资料|活动|任务)",
+            r"(Agent|智能体|合同|项目|审批|风险|期限|日期|时间|条款|金额|方案|流程|规则|记录|文件|文档|资料|活动|任务)",
             compact,
             re.IGNORECASE,
         )
-        if deictic_object:
-            return True
+        for referent in deictic_objects:
+            field={'期限':'date','日期':'date','时间':'date','金额':'amount','风险':'risk'}.get(referent[1])
+            if not field or not QueryResolver.preceding_question_names_field(compact, referent.start(), field, title_match):
+                return True
         # A singular selector without any distinguishing attribute is equally
         # ambiguous when the library contains several projects or contracts.
         # Do not apply this to plural discovery ("哪些项目") or general tool/

@@ -13,7 +13,16 @@ import re
 from .citation_protocol import source_map
 from .citation_protocol_first_attempt import validate as validate_quoted
 
-CITE=re.compile(r'[\[【]([\d,，、\s–—-]+)[\]】]')
+CITE=re.compile(r'[\[【](\d[\d,，、\s–—-]*)[\]】]')
+_VALUE_BRACKET_BEFORE_CITE=re.compile(r'\[\s*([+\-−]\d+(?:\.\d+)?|0)\s*\](?=\s*[\[【][1-9]\d*[\]】])')
+_SIGNED_VALUE_BRACKET=re.compile(r'\[\s*([+\-−]\d+(?:\.\d+)?)\s*\]')
+
+def _normalize_value_brackets(text):
+    if not isinstance(text,str) or '[' not in text:
+        return text
+    cleaned=_VALUE_BRACKET_BEFORE_CITE.sub(r'\1',text)
+    cleaned=_SIGNED_VALUE_BRACKET.sub(r'\1',cleaned)
+    return cleaned
 
 def block_indices(block):
     values=[]
@@ -28,11 +37,19 @@ def block_indices(block):
 def indices(answer):
     return list(dict.fromkeys(i for block in CITE.findall(answer) for i in block_indices(block)))
 
+_FOOTER_LINE=re.compile(r'(?m)^(\s*(?:支持来源|支持资料编号|引用来源|引用资料编号|参考资料编号|来源编号)\s*[:：]\s*)([\d\s\[\]【】,，、.。；;]+)\s*$')
+
 def relabel(answer,refs):
     mapping={source['index']:position+1 for position,source in enumerate(refs)}
     def replacement(match):
         return ''.join(f'[{mapping[i]}]' for i in block_indices(match.group(1)))
-    return CITE.sub(replacement,answer),[{**source,'index':position+1} for position,source in enumerate(refs)]
+    relabeled=CITE.sub(replacement,answer)
+    if refs and _FOOTER_LINE.search(relabeled):
+        body_wo_footer=_FOOTER_LINE.sub('',relabeled)
+        if CITE.search(body_wo_footer):
+            all_tags=''.join(f'[{idx}]' for idx in range(1,len(refs)+1))
+            relabeled=_FOOTER_LINE.sub(lambda m: m.group(1)+all_tags, relabeled)
+    return relabeled,[{**source,'index':position+1} for position,source in enumerate(refs)]
 
 def repair_schema(keys):
     return {'type':'object','properties':{'evidence':{'type':'array','minItems':1,'maxItems':3,
@@ -41,7 +58,9 @@ def repair_schema(keys):
       'required':['evidence'],'additionalProperties':False}
 
 def apply_guard(response,repair_callback=None):
-    answer=response['answer']
+    raw_answer=response['answer']
+    answer=_normalize_value_brackets(raw_answer)
+    response['answer']=answer
     supplied=response['provided_sources']
     valid={source['index']:source for source in supplied}
     cited=indices(answer)

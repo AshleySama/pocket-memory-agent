@@ -123,22 +123,26 @@ class PreparedVectorStore(SimpleVectorStore):
 
     def _query_rows(self, vector, top_k, node_ids):
         with span('retrieve.dense_scan'):
-            allowed = None if node_ids is None else set(node_ids)
-            query_norm = np.linalg.norm(vector)
+            query_norm = float(np.linalg.norm(vector))
+            if allowed_set := (None if node_ids is None else set(node_ids)):
+                indices = [i for i, nid in enumerate(self._node_ids) if nid in allowed_set]
+                if not indices:
+                    metric('retrieve.dense_scored_rows', 0)
+                    return VectorStoreQueryResult(similarities=[], ids=[])
+                sub_matrix = self._matrix[indices]
+                sub_norms = self._norms[indices]
+                sub_ids = [self._node_ids[i] for i in indices]
+            else:
+                sub_matrix = self._matrix
+                sub_norms = self._norms
+                sub_ids = self._node_ids
+            scored = len(sub_ids)
+            sims = (sub_matrix @ vector) / (query_norm * sub_norms)
             similarity_heap = []
-            scored = 0
-            # Retain embedding_dict insertion order, not the caller's node_ids
-            # order. The tuple heap tie behavior is part of the old protocol.
-            for i, node_id in enumerate(self._node_ids):
-                if allowed is not None and node_id not in allowed:
-                    continue
-                product = np.dot(vector, self._matrix[i])
-                norm = query_norm * self._norms[i]
-                similarity = product / norm
-                heapq.heappush(similarity_heap, (similarity, node_id))
+            for sim, node_id in zip(sims.tolist(), sub_ids):
+                heapq.heappush(similarity_heap, (sim, node_id))
                 if top_k and len(similarity_heap) > top_k:
                     heapq.heappop(similarity_heap)
-                scored += 1
             result = sorted(similarity_heap, key=lambda item: item[0], reverse=True)
             metric('retrieve.dense_scored_rows', scored)
             return VectorStoreQueryResult(

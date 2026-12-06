@@ -9,6 +9,7 @@ from .citation_guard import apply_guard
 from .literal_list_binding import reconcile as bind_literal_list
 from .sentence_binding import bind_single_sentence
 from .ratio_evidence import reconcile_ratio
+from .table_arithmetic import reconcile_remainder_arithmetic
 pilot = v4.pilot
 VERSION = 'rag-clause-citation-v2-shadow'
 
@@ -18,6 +19,7 @@ class Candidate(v4.Candidate):
         response = bind_literal_list(question, super().ask(question), self.notes)
         response = bind_single_sentence(question, response, self.notes)
         response = reconcile_ratio(question, response, self.notes)
-        result, analysis = reconcile(response, apply_guard)
+        response = reconcile_remainder_arithmetic(question, response)
+        result, analysis = reconcile(response, apply_guard, question=question)
         result['trace']['clause_attribution'] = analysis
         return result

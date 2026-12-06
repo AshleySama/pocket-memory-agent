@@ -142,11 +142,13 @@ def _overlap(left: Path, right: Path) -> bool:
 
 
 def _hash(path: Path) -> str:
+    from pocket_memory.update_trace import file_hashed
     _no_links(path)
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
+        file_hashed(handle.tell())
     return digest.hexdigest()
 
 
@@ -173,10 +175,8 @@ def _inventory(root: Path) -> dict[str, Path]:
     return files
 
 
-def _read_json(path: Path) -> dict:
+def _read_json(path: Path, *, entry=None) -> dict:
     _no_links(path)
-    if path.stat().st_size > 16 * 1024 * 1024:
-        raise UpdateError(f"JSON is too large: {path}")
     def pairs(items):
         result = {}
         for key, value in items:
@@ -185,7 +185,20 @@ def _read_json(path: Path) -> dict:
             result[key] = value
         return result
     try:
-        value = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=pairs)
+        with path.open('rb') as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024 * 1024:
+                raise UpdateError(f"Invalid JSON file or size: {path}")
+            raw = handle.read(info.st_size + 1)
+        if len(raw) != info.st_size:
+            raise UpdateError(f"JSON changed while reading: {path}")
+        if entry is not None:
+            from pocket_memory.update_trace import file_hashed
+            digest = hashlib.sha256(raw).hexdigest()
+            file_hashed(len(raw))
+            if len(raw) != entry['size'] or digest != entry['sha256']:
+                raise UpdateValidationError('更新能力声明与安装清单不一致。', 'integrity_mismatch')
+        value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=pairs)
     except (ValueError, UnicodeError) as exc:
         raise UpdateError(f"Invalid JSON: {path}") from exc
     if not isinstance(value, dict):
@@ -422,8 +435,10 @@ def verify_program_source(source, *, expected_manifest=None):
         if extra:
             detail += ('；' if detail else '') + '多出：' + brief(extra)
         raise UpdateValidationError('更新文件与清单不一致。' + detail + '。本次已停止，原程序未替换。', 'inventory_mismatch')
-    for entry in manifest['files']:
-        _verify(inventory[entry['path']], entry)
+    # Schema 2 component verification covers every program byte and the PE format.
+    if manifest['schema_version'] != 2:
+        for entry in manifest['files']:
+            _verify(inventory[entry['path']], entry)
     _verify_components(source / 'payload', manifest)
     return manifest
 
@@ -690,11 +705,25 @@ class SafeUpdater:
                 if target.exists():
                     raise UpdateError(f"Model target collision: {rel}")
                 migration.append({"kind": "model_move", "path": rel, "sha256": _hash(old)})
+        installed_receipt_path = self.state / "installed.json"
+        is_lite_install = False
+        if installed_receipt_path.is_file():
+            try:
+                is_lite_install = _read_json(installed_receipt_path).get("edition") == "lite"
+            except Exception:
+                is_lite_install = False
+        self._current_edition_is_lite = is_lite_install
         for entry in manifest["model_requirements"]:
             rel = entry["path"]
             path = current.get(rel) or legacy.get(rel)
             if path is None:
+                if is_lite_install and rel.lower().endswith(".gguf"):
+                    continue
                 raise UpdateError(f"Required model resource missing: models/{rel}")
+            if is_lite_install and rel.lower().endswith(".gguf"):
+                if path.stat().st_size < 10 * 1024 * 1024:
+                    raise UpdateError(f"Corrupted GGUF model file: models/{rel}")
+                continue
             _verify(path, entry)
         self._protect([root_models / item["path"] for item in migration])
         if not read_only:
@@ -741,10 +770,13 @@ class SafeUpdater:
                     shutil.copyfileobj(reader, writer, 1024 * 1024)
                     writer.flush()
                     os.fsync(writer.fileno())
-                _verify(dst, entry)
+                if manifest['schema_version'] != 2:
+                    _verify(dst, entry)
             _verify_components(stage, manifest)
             receipt = {"schema_version": 1, "app_id": "pocket-memory", "version": manifest["version"],
                        "data_schema_id": manifest["data_compat"]["target_schema_id"], "manifest": manifest}
+            if getattr(self, "_current_edition_is_lite", False):
+                receipt["edition"] = "lite"
             _atomic_json(tx / "receipt-new.json", receipt)
             journal = {"schema_version": 1, "transaction": txid, "version": manifest["version"],
                        "state": "prepared", "operations": []}
@@ -840,13 +872,9 @@ class SafeUpdater:
             embedded_missing = (manifest['schema_version'] == 1
                                 and any(e['path'] == CAPABILITY_PATH for e in manifest['files'])
                                 and inspect_worker(self.install / WORKER_RELATIVE_PATH)['status'] == 'missing')
-            if embedded_missing:
-                from pocket_memory.embedded_update import verify_runtime
-                verify_runtime(self.install, manifest)
-            for entry in manifest["files"]:
-                if embedded_missing and entry['path'] == WORKER_RELATIVE_PATH:
-                    continue
-                _verify(self.install / entry["path"], entry)
+            if manifest['schema_version'] != 2 and not embedded_missing:
+                for entry in manifest["files"]:
+                    _verify(self.install / entry["path"], entry)
             _verify_components(self.install, manifest, allow_embedded=True)
             journal["state"] = "committed"
             journal["health_note"] = health_note.strip()

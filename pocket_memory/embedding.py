@@ -98,7 +98,12 @@ class BgeEmbeddingEngine:
                         with path.open('rb') as stream:
                             asset_hashes.append(hashlib.file_digest(stream,'sha256').hexdigest())
                 self._tokenizer = Tokenizer.from_file(str(tokenizer_path))
-                self._session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+                sess_opts = ort.SessionOptions()
+                sess_opts.intra_op_num_threads = 1
+                sess_opts.inter_op_num_threads = 1
+                sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                sess_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
+                self._session = ort.InferenceSession(str(model_path), sess_options=sess_opts, providers=["CPUExecutionProvider"])
                 after=[(p.stat().st_size,p.stat().st_mtime_ns,p.stat().st_ctime_ns) for p in paths]
                 if before==after:
                     from importlib.metadata import version

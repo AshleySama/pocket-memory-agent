@@ -58,14 +58,16 @@ class ModelDownloadService:
         models_dir: Path,
         spec: ModelDownloadSpec = DEFAULT_QWEN_4B,
         bundled_model_path: Path | None = None,
+        on_installed: Any = None,
     ) -> None:
         self.models_dir = models_dir.resolve()
         self.spec = spec
         self.target_path = self.models_dir / spec.destination_relative_path
         self.partial_path = self.target_path.with_name(self.target_path.name + ".part")
         # Complete releases put the immutable model under PyInstaller's
-        # _internal directory; online-model releases use models/ beside the EXE.
+        # _internal directory or beside the EXE under models/.
         self.bundled_model_path = bundled_model_path.resolve() if bundled_model_path else None
+        self.on_installed = on_installed
         self._lock = threading.RLock()
         self._cancel_requested = threading.Event()
         self._thread: threading.Thread | None = None
@@ -169,6 +171,11 @@ class ModelDownloadService:
                 self._total_bytes = self.spec.expected_size
                 self._verified = True
                 self._state = "installed"
+            if callable(self.on_installed):
+                try:
+                    self.on_installed()
+                except Exception:
+                    logger.debug("模型下载完成回调异常", exc_info=True)
         except (HTTPError, URLError, OSError, ValueError) as exc:
             logger.warning("模型下载失败: %s", exc)
             self._set_error(str(exc))
@@ -201,12 +208,14 @@ class ModelDownloadService:
         return self._installation_source() is not None
 
     def _installation_source(self) -> str | None:
-        if self._target_model_size() == self.spec.expected_size:
+        target_size = self._target_model_size()
+        if target_size == self.spec.expected_size:
             return "downloaded"
-        # The complete package owns its immutable _internal payload.  Different
-        # trusted GGUF publishers may append a small metadata trailer, so exact
-        # byte count is only required for a file the in-app downloader fetched.
-        if self._bundled_model_size() > 0:
+        if target_size >= 10 * 1024 * 1024:
+            return "bundled"
+        # Different trusted GGUF publishers may append a small metadata trailer,
+        # so exact byte count is only required for a file the in-app downloader fetched.
+        if self._bundled_model_size() >= 10 * 1024 * 1024:
             return "bundled"
         return None
 

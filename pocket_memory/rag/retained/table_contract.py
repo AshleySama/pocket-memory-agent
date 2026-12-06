@@ -111,7 +111,32 @@ def request_for(question, retrieved, notes, verified_scope=None):
         if meta.get('source_type') != 'note' or sid in seen or sid not in notes: continue
         if scoped_keys is not None and f'note:{sid}' not in scoped_keys:continue
         seen.add(sid)
-        for table in parse_tables(notes[sid]['content']):
+        body_txt = notes[sid]['content']
+        for table in parse_tables(body_txt):
+            prose_around = (body_txt[:table['header_start']].strip() + '\n' + body_txt[table['rows'][-1]['end']:].strip()).strip()
+            has_surrounding_prose = bool(prose_around)
+            if has_surrounding_prose:
+                non_key_headers = [norm(h) for idx_h, h in enumerate(table['headers']) if idx_h != table['key'] and len(norm(h)) >= 2]
+                prose_has_rules = bool(re.search(
+                    r'正数|负数|正号|负号|加号|减号|超过|不足|达到|以内|就要|须|应当|只记|只作|免计|剔出|废止|照原章',
+                    prose_around,
+                ))
+                q_norm = norm(question or '')
+                only_literal_header_lookup = (
+                    bool(non_key_headers)
+                    and any(nh in q_norm for nh in non_key_headers)
+                    and not re.search(
+                        r'怎么|如何|咋|怎么办|做什么|干啥|做啥|处理|处置|应对|方向|朝哪|向哪|往哪|偏|漂|超|差|剩|余|还能|可用|定额|算不算|如果|要是|若|还是|[吗嘛][？?。\s]*$',
+                        question or '',
+                    )
+                )
+                if prose_has_rules and not only_literal_header_lookup:
+                    return None
+                if re.search(
+                    r'怎么|如何|咋|怎么办|做什么|干什么|干啥|做啥|采取|执行|处理|处置|应对|方向|朝哪|向哪|往哪|偏|漂|超|差|还剩|剩余|余下|还能|可用|撑多久|定额|如果|要是|若|当.+时|还是|算不算|[吗嘛][？?。\s]*$',
+                    question or '',
+                ):
+                    return None
             rows, approximate = find_entities(question, table)
             if approximate=='ambiguous':
                 return dict(blocked='表格中有多个近似对象，无法唯一确认，请写出完整名称。')

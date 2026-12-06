@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import html
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -869,10 +870,105 @@ def _render_report(r, appendix=False):
             result+='</details>'
     return result
 
+_INVISIBLE_TEXT_RE = re.compile(r'[\s\u200b-\u200f\u2060\ufeff]+')
+_SVG_VISIBLE_SHAPES = frozenset(('path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'))
+
+
+def _has_visible_text(value) -> bool:
+    return bool(_INVISIBLE_TEXT_RE.sub('', str(value or '')))
+
+
+class _DocumentContentProbe(HTMLParser):
+    """Detect whether sanitized document_html renders any visible text or chart shape."""
+
+    VOID = frozenset('area base br col embed hr img input link meta param source track wbr'.split())
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.skip_depth = 0
+        self.svg_depth = 0
+        self.has_content = False
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        is_void = tag in self.VOID
+        if self.skip_depth:
+            if not is_void:
+                self.skip_depth += 1
+            return
+        if (tag == 'a' and 'data-ref' in attr_map) or (self.svg_depth and tag in ('title', 'desc')):
+            if not is_void:
+                self.skip_depth = 1
+            return
+        if tag == 'svg':
+            self.svg_depth += 1
+        elif self.svg_depth and tag in _SVG_VISIBLE_SHAPES:
+            self.has_content = True
+
+    def handle_startendtag(self, tag, attrs):
+        if not self.skip_depth and self.svg_depth and tag in _SVG_VISIBLE_SHAPES:
+            self.has_content = True
+
+    def handle_endtag(self, tag):
+        if self.skip_depth:
+            self.skip_depth -= 1
+            return
+        if tag == 'svg' and self.svg_depth:
+            self.svg_depth -= 1
+
+    def handle_data(self, data):
+        if not self.skip_depth and _has_visible_text(data):
+            self.has_content = True
+
+
+def _has_substantive_document_html(r) -> bool:
+    from .report_document import sanitize_document_html
+    sanitized = sanitize_document_html(r.get('document_html'), r.get('refs') or [])
+    probe = _DocumentContentProbe()
+    probe.feed(sanitized)
+    probe.close()
+    return probe.has_content
+
+
+def _chapter_has_exportable_content(ch) -> bool:
+    if not isinstance(ch, dict):
+        return False
+    if any(isinstance(p, dict) and _has_visible_text(p.get('text')) for p in (ch.get('paragraphs') or [])):
+        return True
+    if any(isinstance(s, dict) and _has_visible_text(s.get('text')) for s in (ch.get('segments') or [])):
+        return True
+    for table in (ch.get('tables') or []):
+        if not isinstance(table, dict):
+            continue
+        for row in (table.get('rows') or []):
+            cells = row.get('cells') if isinstance(row, dict) else (row if isinstance(row, (list, tuple)) else ())
+            if any(_has_visible_text(cell) for cell in (cells or [])):
+                return True
+    for block in (ch.get('blocks') or []):
+        if _has_visible_text(block.get('text') if isinstance(block, dict) else block):
+            return True
+    return _has_visible_text(ch.get('edited_text'))
+
+
 def export_html(r):
-    if r.get('adaptive',{}).get('status') in ('outline','reading_paused'):raise ValueError('当前为阅读或提纲阶段，请先完成分章成稿再导出文稿')
-    if r.get('adaptive',{}).get('status') == 'partial' and not r['adaptive'].get('chapters'):
-        raise ValueError('文稿尚未生成，不能导出空结果；资料与错误记录仍保留')
+    adaptive = r.get('adaptive')
+    if isinstance(adaptive, dict) and adaptive.get('status') in ('outline', 'reading_paused'):
+        raise ValueError('当前为阅读或提纲阶段，请先完成分章成稿再导出文稿')
+    if 'document_html' in r:
+        if not _has_substantive_document_html(r):
+            if isinstance(adaptive, dict):
+                raise ValueError('当前文稿无可导出的正文章节（无可匹配事实、尚未生成内容或全文正文已清空），不能导出空结果；资料与说明仍保留')
+            raise ValueError('文稿尚未生成有效内容（或全文正文已清空），不能导出空结果')
+    elif isinstance(adaptive, dict):
+        chapters = adaptive.get('chapters') or []
+        if adaptive.get('state') == 'no_match' or not chapters or not any(_chapter_has_exportable_content(ch) for ch in chapters):
+            raise ValueError('当前文稿无可导出的正文章节（无可匹配事实或尚未生成内容），不能导出空结果；资料与说明仍保留')
+    elif isinstance(r.get('digest'), dict) and r['digest'].get('protocol') == 'whole-document-v1':
+        batches = r['digest'].get('batches') or []
+        if not any(isinstance(b, dict) and b.get('points') for b in batches):
+            raise ValueError('文稿尚未生成有效内容，不能导出空结果')
+    elif not (r.get('selected') or r.get('tables') or r.get('actions') or r.get('summary')):
+        raise ValueError('文稿尚未生成有效内容，不能导出空结果')
     css=(Path(__file__).resolve().parent.parent/'frontend'/'reports-v2.css').read_text('utf-8')
     # This fixed local script reveals a cited passage inside collapsed details.
     # No report text is interpolated into JavaScript and no network access is used.

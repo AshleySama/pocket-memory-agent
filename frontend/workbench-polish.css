@@ -1,0 +1,1119 @@
+/* Copyright 2026 AshleySama
+ * SPDX-License-Identifier: Apache-2.0
+ * Phase 1 Workbench Polish: Clean Excerpts, Capsule Tabs, Exclusive Evidence Highlight,
+ * Citation Hover Peek, Compilation Cart & Local Trust / Hardware Mode Controls.
+ */
+
+/* 1. Exclusive Evidence Highlight Semantics:
+ * Reserve warm highlighter yellow strictly for verified <mark> evidence spans.
+ * Keep editable surfaces & search inputs crisp white (or theme surface) with a teal focus ring.
+ */
+html[data-theme] body.knowledge-workbench .note-content.editable,
+body.knowledge-workbench .editor-dock-content .note-content.editable {
+  background: var(--surface-solid, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--wb-teal, var(--accent)) 28%, var(--wb-line, var(--border)));
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--wb-teal, var(--accent)) 55%, transparent);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+html[data-theme] body.knowledge-workbench .note-content.editable:focus,
+html[data-theme] body.knowledge-workbench .note-content.editable:focus:hover,
+body.knowledge-workbench .note-content.editable:focus,
+body.knowledge-workbench .note-content.editable:focus:hover {
+  background: var(--surface-solid, #ffffff) !important;
+  border-color: var(--wb-teal, var(--accent));
+  box-shadow: inset 0 2px 0 var(--wb-teal, var(--accent)), 0 0 0 3px color-mix(in srgb, var(--wb-teal, var(--accent)) 12%, transparent) !important;
+}
+
+.inline-composer textarea:focus,
+.search-input-wrap input:focus {
+  background: var(--surface-solid, #ffffff) !important;
+}
+
+/* Crisp warm highlighter exclusively for verified original-text citations */
+body.knowledge-workbench .reference-note-content mark,
+body.knowledge-workbench .doc-preview-body mark,
+body.knowledge-workbench .citation-peek-quote mark {
+  background: #fff199;
+  color: #1d2b29;
+  padding: 1px 3px;
+  border-radius: 3px;
+  box-shadow: inset 0 -1px 0 #e6c84f;
+}
+
+html[data-theme="midnight-focus"] body.knowledge-workbench .reference-note-content mark,
+html[data-theme="midnight-focus"] body.knowledge-workbench .doc-preview-body mark,
+html[data-theme="midnight-focus"] body.knowledge-workbench .citation-peek-quote mark {
+  background: #f5d95b;
+  color: #171923;
+  box-shadow: none;
+}
+
+/* 2. Capsule Multi-Tab Indicators (replacing plain '>' character prefix) */
+body.knowledge-workbench .tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px !important;
+  min-height: 28px;
+  padding: 0 12px !important;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, var(--accent)) 24%, var(--wb-line, #c9dcd7)) !important;
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 88%, transparent) !important;
+  color: var(--wb-muted, #5c6f6c) !important;
+  font-size: 12px;
+  font-weight: 650;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+body.knowledge-workbench .tab-chip .tab-dot {
+  display: inline-block !important;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  opacity: 0.78;
+}
+
+body.knowledge-workbench .tab-chip:hover {
+  border-color: color-mix(in srgb, var(--wb-teal, var(--accent)) 52%, var(--wb-line, #b8dcd5)) !important;
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 9%, var(--surface-solid, #ffffff)) !important;
+  color: var(--wb-ink, #1f2f2d) !important;
+}
+
+body.knowledge-workbench .tab-chip.active {
+  background: var(--wb-teal, var(--accent)) !important;
+  border-color: var(--wb-teal, var(--accent)) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(13, 138, 129, 0.22);
+}
+
+body.knowledge-workbench .tab-chip.active .tab-dot {
+  background: #ffffff !important;
+  opacity: 1;
+}
+
+body.knowledge-workbench .tab-add-btn {
+  border-radius: 999px !important;
+  padding: 0 11px 0 8px !important;
+}
+
+/* 3. Clean Note List Cards: Hide redundant index boxes in normal browsing + clean badges */
+body.knowledge-workbench #timeline.browse-clean-list .result-index {
+  display: none;
+}
+
+body.knowledge-workbench #timeline.browse-clean-list .result-note-open {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+body.knowledge-workbench #timeline.browse-clean-list :is(.result-note-main, .result-note-meta) {
+  grid-column: 1 / -1 !important;
+}
+
+body.knowledge-workbench .result-note:hover .result-note-open,
+body.knowledge-workbench .result-note:focus-within .result-note-open {
+  padding-right: 124px;
+}
+
+.result-struct-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, #0f8a80) 26%, transparent);
+  background: color-mix(in srgb, var(--wb-teal, #0f8a80) 8%, var(--surface-solid, #ffffff));
+  color: var(--wb-teal, #0f8a80);
+  font-size: 10px;
+  font-weight: 650;
+  vertical-align: middle;
+}
+
+body.knowledge-workbench .result-card-action.cart-action-btn {
+  font-size: 12px;
+  font-weight: 750;
+  color: #486360 !important;
+  background: #ffffff !important;
+  border-color: #d7e4df !important;
+}
+
+body.knowledge-workbench .result-card-action.cart-action-btn:hover {
+  border-color: var(--wb-teal) !important;
+  color: var(--wb-teal) !important;
+}
+
+body.knowledge-workbench .result-note .result-card-action.cart-action-btn.active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+  background: #e8f7f4 !important;
+  border-color: var(--wb-teal) !important;
+  color: var(--wb-teal) !important;
+}
+
+/* Header visual hierarchy: subtle divider between creation actions & workspace views */
+body.knowledge-workbench .app-header #graph-button {
+  position: relative;
+  margin-left: 4px;
+}
+
+body.knowledge-workbench .app-header #graph-button::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border-strong, #bfd3ce) 75%, transparent);
+  pointer-events: none;
+}
+
+.header-cart-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 3px;
+  border-radius: 999px;
+  background: var(--wb-teal, #0e8a80);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.header-cart-badge[hidden] {
+  display: none !important;
+}
+
+/* 4. Left Sidebar: Local Trust Shield & Hardware Performance Capsule */
+.local-trust-card {
+  display: grid;
+  gap: 7px;
+  padding: 9px 10px;
+  margin: 4px 0 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, var(--accent)) 22%, var(--wb-line, #d6e5e1));
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 78%, var(--wb-teal-soft, #eef8f6));
+}
+
+.local-trust-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.local-trust-shield {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wb-teal, var(--accent));
+}
+
+.local-trust-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #14a37f;
+  box-shadow: 0 0 0 3px rgba(20, 163, 127, 0.16);
+}
+
+.local-trust-zero {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 11%, transparent);
+  color: var(--wb-teal, var(--accent));
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.local-trust-card .smart-status {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--wb-muted, var(--text-soft));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.perf-mode-quick-wrap {
+  position: relative;
+}
+
+body.knowledge-workbench .sidebar-perf-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, var(--accent)) 28%, var(--wb-line, #cfe0dc)) !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--wb-ink, #253836) !important;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: 0 1px 2px rgba(15, 38, 34, 0.04) !important;
+}
+
+body.knowledge-workbench .sidebar-perf-btn:hover {
+  border-color: var(--wb-teal, var(--accent)) !important;
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 7%, var(--surface-solid, #ffffff)) !important;
+  color: var(--wb-teal, var(--accent)) !important;
+  transform: none;
+}
+
+.sidebar-perf-caret {
+  color: var(--wb-muted, #6a7c79);
+  font-size: 10px;
+}
+
+.perf-quick-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 5px);
+  z-index: 90;
+  display: grid;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, var(--accent)) 30%, var(--wb-line, #cfe0dc));
+  background: var(--surface-solid, #ffffff);
+  box-shadow: 0 8px 24px rgba(15, 38, 34, 0.14);
+}
+
+.perf-quick-menu[hidden] {
+  display: none !important;
+}
+
+body.knowledge-workbench .perf-quick-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  color: var(--wb-ink, var(--text)) !important;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .perf-quick-option small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--wb-muted, var(--muted)) !important;
+}
+
+body.knowledge-workbench .perf-quick-option:hover {
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 9%, transparent) !important;
+  transform: none;
+}
+
+body.knowledge-workbench .perf-quick-option.active {
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 14%, transparent) !important;
+  color: var(--wb-teal, var(--accent)) !important;
+}
+
+/* Settings Dialog: Segmented Performance Mode Selector */
+.perf-segmented-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+body.knowledge-workbench .perf-seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong, #cbd9d5) !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--wb-ink, var(--text)) !important;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .perf-seg-btn small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted) !important;
+}
+
+body.knowledge-workbench .perf-seg-btn:hover {
+  border-color: var(--wb-teal, var(--accent)) !important;
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 6%, var(--surface-solid, #ffffff)) !important;
+  transform: none;
+}
+
+body.knowledge-workbench .perf-seg-btn.active {
+  border-color: var(--wb-teal, var(--accent)) !important;
+  background: var(--wb-teal, var(--accent)) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(13, 138, 129, 0.2) !important;
+}
+
+body.knowledge-workbench .perf-seg-btn.active small {
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+/* 5. Citation [1] Hover Peek Popover */
+.citation-peek-popover {
+  position: fixed;
+  z-index: 9600;
+  width: min(376px, calc(100vw - 24px));
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, #0e8a80) 35%, #cfe0dc);
+  border-top: 3px solid var(--wb-teal, #0e8a80);
+  background: var(--surface-solid, #ffffff);
+  color: var(--wb-ink, #1f2f2d);
+  box-shadow: 0 12px 30px rgba(15, 36, 33, 0.16);
+  font-size: 12.5px;
+  line-height: 1.6;
+  pointer-events: auto;
+}
+
+.citation-peek-popover[hidden] {
+  display: none !important;
+}
+
+.citation-peek-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.citation-peek-title {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--wb-ink, #1f2f2d);
+  line-height: 1.35;
+}
+
+.citation-peek-loc {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--wb-teal, #0e8a80) 11%, transparent);
+  color: var(--wb-teal, #0e8a80);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.citation-peek-quote {
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border-left: 3px solid #e6c84f;
+  background: color-mix(in srgb, #fff7cc 42%, var(--surface-solid, #ffffff));
+  color: var(--wb-ink, #253432);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.citation-peek-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+body.knowledge-workbench .citation-peek-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 25px;
+  padding: 2px 9px;
+  border-radius: 5px;
+  border: 1px solid #c5dad6 !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--wb-teal, #0e8a80) !important;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .citation-peek-btn:hover {
+  background: color-mix(in srgb, var(--wb-teal, #0e8a80) 9%, var(--surface-solid, #ffffff)) !important;
+  border-color: var(--wb-teal, #0e8a80) !important;
+  transform: none;
+}
+
+body.knowledge-workbench .citation-peek-btn.active {
+  background: #e6f7f3 !important;
+  border-color: var(--wb-teal, #0e8a80) !important;
+  color: var(--wb-teal, #0e8a80) !important;
+}
+
+/* Source Card & Editor Quick-Add to Compilation Cart */
+.answer-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.knowledge-workbench .source-cart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid #c9dcd7 !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: #486460 !important;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .source-cart-btn:hover {
+  border-color: var(--wb-teal, #0e8a80) !important;
+  color: var(--wb-teal, #0e8a80) !important;
+  background: color-mix(in srgb, var(--wb-teal, #0e8a80) 7%, var(--surface-solid, #ffffff)) !important;
+  transform: none;
+}
+
+body.knowledge-workbench .source-cart-btn.active {
+  border-color: var(--wb-teal, #0e8a80) !important;
+  background: #e6f7f3 !important;
+  color: var(--wb-teal, #0e8a80) !important;
+}
+
+html[data-theme] body.knowledge-workbench #editor-dock-content .note-action-btn.source-cart-btn {
+  width: auto !important;
+  min-width: 68px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  white-space: nowrap !important;
+}
+
+body.knowledge-workbench #settings-dialog .settings-tabs .settings-tab:not(.active) {
+  background: transparent !important;
+  color: var(--wb-muted, #5a6d6a) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench #settings-dialog .settings-tabs .settings-tab:not(.active):hover {
+  background: color-mix(in srgb, var(--wb-teal, var(--accent)) 8%, transparent) !important;
+  color: var(--wb-teal, var(--accent)) !important;
+}
+
+/* 6. Floating Compilation Cart Bar (non-overlapping bottom padding when active) */
+body.has-compilation-cart #answer-panel,
+body.has-compilation-cart #timeline {
+  padding-bottom: 68px !important;
+}
+
+.compilation-cart-bar {
+  position: fixed;
+  right: 22px;
+  bottom: 16px;
+  z-index: 8800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, #0e8a80) 42%, #b9dbd5);
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 96%, #e8f7f4);
+  color: var(--wb-ink, #1f2f2d);
+  box-shadow: 0 10px 26px rgba(12, 42, 38, 0.16);
+  backdrop-filter: blur(10px);
+}
+
+.compilation-cart-bar[hidden] {
+  display: none !important;
+}
+
+.compilation-cart-summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wb-ink, #1f2f2d);
+}
+
+.compilation-cart-summary b {
+  color: var(--wb-teal, #0e8a80);
+}
+
+body.knowledge-workbench .compilation-cart-go {
+  min-height: 27px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--wb-teal, #0e8a80) !important;
+  background: var(--wb-teal, #0e8a80) !important;
+  color: #ffffff !important;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .compilation-cart-go:hover {
+  filter: brightness(1.06);
+  transform: none;
+}
+
+body.knowledge-workbench .compilation-cart-clear {
+  min-height: 25px;
+  padding: 0 8px;
+  border: 1px solid #d5e2df !important;
+  border-radius: 999px;
+  background: var(--surface-solid, #ffffff) !important;
+  color: #5d706d !important;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .compilation-cart-clear:hover {
+  border-color: #e4b5b0 !important;
+  color: var(--danger, #c2413b) !important;
+  background: #fff5f4 !important;
+  transform: none;
+}
+
+
+/* ---- Phase 2: Dual-Mode Intelligence, Silent Lite Model Bootstrap & MCP ---- */
+.local-trust-card.is-remote {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 82%, #eff6ff);
+}
+
+.local-trust-card.is-remote .local-trust-shield {
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.local-trust-card.is-remote .local-trust-dot {
+  background: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.local-trust-card.is-remote .local-trust-zero {
+  background: rgba(37, 99, 235, 0.11);
+  color: #1d4ed8;
+}
+
+.sidebar-dl-box {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-solid, #ffffff);
+  border: 1px dashed color-mix(in srgb, var(--wb-teal, #0e8a80) 36%, #cfe0dc);
+}
+
+.sidebar-dl-box[hidden],
+.lite-model-download-card[hidden],
+.provider-subpanel[hidden],
+.ollama-model-chips[hidden],
+.vendor-model-pills[hidden],
+.intel-collapsible-row[hidden],
+.onboarding-lite-bootstrap[hidden] {
+  display: none !important;
+}
+
+/* Native Desktop Preference Sheet (Intelligence Tab — Zero Box-in-Box, Zero Emoji) */
+body.knowledge-workbench #settings-dialog section.intel-prefs-sheet.active {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-top: 2px;
+}
+
+.pref-group,
+.pref-group.provider-subpanel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--border, rgba(28, 56, 51, 0.11));
+  border-radius: 0;
+  background: transparent;
+}
+
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border, rgba(28, 56, 51, 0.11)) 65%, transparent);
+}
+
+.pref-group > .pref-row:last-child {
+  border-bottom: 0;
+}
+
+.pref-row-head {
+  padding-top: 4px;
+  padding-bottom: 13px;
+  border-bottom: 0;
+}
+
+.pref-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pref-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text, #1d2b29);
+  letter-spacing: -0.01em;
+}
+
+.pref-sub {
+  font-size: 11.5px;
+  color: var(--text-soft, #647774);
+  line-height: 1.4;
+}
+
+.pref-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Recessed Segmented Track (macOS / Linear Native Control) */
+body.knowledge-workbench #settings-dialog .pref-seg-track {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(52px, auto);
+  gap: 2px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text, #1d2b29) 6%, var(--surface-solid, #ffffff));
+  border: 1px solid color-mix(in srgb, var(--border, #cedcd9) 80%, transparent);
+  flex-shrink: 0;
+}
+
+body.knowledge-workbench #settings-dialog .pref-seg-track > button {
+  min-height: 26px !important;
+  height: 26px !important;
+  padding: 0 11px !important;
+  border-radius: 4px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--text-soft, #5a6d6a) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 24px !important;
+  cursor: pointer;
+  box-shadow: none !important;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+body.knowledge-workbench #settings-dialog .pref-seg-track > button:hover:not(.active) {
+  color: var(--text, #1d2b29) !important;
+  transform: none;
+}
+
+body.knowledge-workbench #settings-dialog .pref-seg-track > button.active {
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--text, #172523) !important;
+  font-weight: 600 !important;
+  border-color: rgba(20, 48, 43, 0.1) !important;
+  box-shadow: 0 1px 2px rgba(15, 36, 32, 0.08) !important;
+}
+
+/* Crisp Architectural Secondary & Primary Buttons */
+body.knowledge-workbench #settings-dialog .pref-btn {
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 5px !important;
+  border: 1px solid var(--border-strong, #c5d6d2) !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--text, #223330) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 1px rgba(15, 36, 32, 0.03) !important;
+}
+
+body.knowledge-workbench #settings-dialog .pref-btn:hover:not(:disabled) {
+  background: var(--surface-soft, #f4f8f7) !important;
+  border-color: #a9c1bc !important;
+  transform: none;
+}
+
+body.knowledge-workbench #settings-dialog .pref-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+body.knowledge-workbench #settings-dialog .pref-btn.pref-btn-primary {
+  background: var(--accent, #0f8a80) !important;
+  border-color: var(--accent, #0f8a80) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+body.knowledge-workbench #settings-dialog .pref-btn.pref-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+body.knowledge-workbench #settings-dialog .pref-text-btn {
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 6px !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text-soft, #5c706d) !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench #settings-dialog .pref-text-btn:hover {
+  color: var(--text, #1d2b29) !important;
+  transform: none;
+}
+
+.pref-drawer {
+  padding: 6px 2px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border, rgba(28, 56, 51, 0.11)) 65%, transparent);
+}
+
+.pref-inline-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pref-inline-control select {
+  flex: 1;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 9px !important;
+  border-radius: 5px !important;
+  font-size: 12.5px;
+}
+
+.pref-note {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  color: var(--text-soft, #667976);
+}
+
+/* External Service Key-Value Form Grid */
+.pref-form-grid {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 10px;
+  padding: 13px 2px 10px;
+  align-items: start;
+}
+
+.pref-form-label {
+  margin: 0 !important;
+  padding-top: 7px;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: var(--text-soft, #586c69) !important;
+}
+
+.pref-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pref-form-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pref-form-control select,
+.pref-form-control input {
+  flex: 1;
+  min-width: 0;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 9px !important;
+  border-radius: 5px !important;
+  border: 1px solid var(--border-strong, #c7d8d4) !important;
+  background: var(--surface-solid, #ffffff) !important;
+  font-size: 12.5px !important;
+  color: var(--text, #1d2b29) !important;
+}
+
+.vendor-model-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+body.knowledge-workbench #settings-dialog .model-pill-btn {
+  min-height: 22px !important;
+  height: 22px !important;
+  padding: 0 7px !important;
+  border-radius: 4px !important;
+  border: 1px solid color-mix(in srgb, var(--border-strong, #c5d6d2) 85%, transparent) !important;
+  background: var(--surface-soft, #f5f8f7) !important;
+  color: var(--text-soft, #4f6360) !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench #settings-dialog .model-pill-btn:hover,
+body.knowledge-workbench #settings-dialog .model-pill-btn.active {
+  background: var(--surface-solid, #ffffff) !important;
+  border-color: var(--text, #253835) !important;
+  color: var(--text, #172523) !important;
+  transform: none;
+}
+
+.pref-status-line {
+  margin: 0 0 10px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--text-soft, #586c69);
+}
+
+.pref-status-line:empty {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .pref-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .pref-form-grid {
+    grid-template-columns: 1fr;
+    row-gap: 6px;
+  }
+  .pref-form-label {
+    padding-top: 2px;
+  }
+}
+
+.sidebar-dl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--wb-ink, #253836);
+}
+
+body.knowledge-workbench .sidebar-dl-link {
+  padding: 0 4px;
+  min-height: 18px;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--wb-teal, #0e8a80) !important;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+.sidebar-dl-box progress,
+.lite-dl-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  accent-color: var(--wb-teal, #0e8a80);
+}
+
+.lite-model-download-card {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--wb-teal, #0e8a80) 32%, #cfe0dc);
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 88%, #eef9f6);
+}
+
+.lite-dl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.lite-dl-percent {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--wb-teal, #0e8a80);
+}
+
+.advanced-ext-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.provider-subpanel {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #d8e5e2);
+  background: color-mix(in srgb, var(--surface-solid, #ffffff) 92%, #f5faf9);
+}
+
+.provider-privacy-note {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 3px solid #2563eb;
+  background: rgba(37, 99, 235, 0.06);
+  color: var(--text) !important;
+  font-size: 11.5px;
+}
+
+.remote-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.knowledge-workbench .mini-inline-btn {
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid #c9dcd7 !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: var(--wb-teal, #0e8a80) !important;
+  font-size: 11px;
+  font-weight: 650;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .mini-inline-btn:hover {
+  background: color-mix(in srgb, var(--wb-teal, #0e8a80) 8%, var(--surface-solid, #ffffff)) !important;
+  transform: none;
+}
+
+.ollama-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+body.knowledge-workbench .ollama-chip-btn {
+  min-height: 24px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #c5dad6 !important;
+  background: var(--surface-solid, #ffffff) !important;
+  color: #36524f !important;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+body.knowledge-workbench .ollama-chip-btn:hover {
+  border-color: var(--wb-teal, #0e8a80) !important;
+  color: var(--wb-teal, #0e8a80) !important;
+  transform: none;
+}
+
+.provider-action-row {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mcp-ext-box {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border, #d5e3df);
+}
+
+.mcp-ext-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mcp-ext-head span {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.onboarding-lite-bootstrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid #c9dcd7;
+  background: #f2fbf8;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.onboarding-lite-bootstrap input {
+  width: auto;
+  margin-top: 2px;
+}

@@ -206,6 +206,117 @@ class ReportExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '不接受'):
             handle_report_export_api(handler, 'POST')
 
+    def test_compiled_segments_edited_document_and_cleared_empty_body_guards(self):
+        quote_text = self.report['refs'][0]['quote']
+        ref_id = self.report['refs'][0]['id']
+        compiled = copy.deepcopy(self.report)
+        compiled['composition_mode'] = 'source_compiled'
+        compiled['adaptive'] = {
+            'reading_mode': 'source_structured_v1',
+            'status': 'complete',
+            'chapters': [{
+                'id': 'C1',
+                'title': '验收资料 · 正文',
+                'source_label': '',
+                'segments': [{
+                    'unit_id': self.report['refs'][0]['unit_id'],
+                    'start': self.report['refs'][0]['start'],
+                    'end': self.report['refs'][0]['end'],
+                    'text': quote_text,
+                    'ref': ref_id,
+                }],
+            }],
+        }
+        html_compiled = export_html(compiled)
+        self.assertIn('核对资料', html_compiled)
+        self.assertIn(f'id="source-{ref_id}"', html_compiled)
+
+        # Edited full-document v2 with valid prose + citation exports cleanly even if chapters=[]
+        edited = copy.deepcopy(compiled)
+        edited['version'] = 2
+        edited['edited'] = True
+        edited['document_html'] = (
+            '<p>补充复核备注：已按现行口径完成核对。</p>'
+            f'<p class="source-citation"><a class="cite" href="#source-{ref_id}" data-ref="{ref_id}">[{ref_id}]</a></p>'
+        )
+        html_saved = export_html(edited)
+        self.assertIn('补充复核备注：已按现行口径完成核对。', html_saved)
+        self.assertIn(f'id="source-{ref_id}"', html_saved)
+
+        edited_only = copy.deepcopy(edited)
+        edited_only['adaptive']['chapters'] = []
+        self.assertIn('补充复核备注：已按现行口径完成核对。', export_html(edited_only))
+
+        # SVG chart-only body in document_html remains exportable
+        svg_doc = copy.deepcopy(compiled)
+        svg_doc['document_html'] = '<svg viewBox="0 0 120 40"><rect x="0" y="0" width="80" height="20" fill="#218e8f"></rect></svg>'
+        self.assertIn('<svg', export_html(svg_doc))
+
+        # Preparation states must always block export even when document_html is present
+        for status in ('outline', 'reading_paused'):
+            prep = copy.deepcopy(edited)
+            prep['adaptive']['status'] = status
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, '阅读或提纲阶段'):
+                export_html(prep)
+
+        # Unedited empty segments / empty tables must block export
+        empty_unedit = copy.deepcopy(compiled)
+        empty_unedit['adaptive']['chapters'] = [{
+            'id': 'C1',
+            'title': '空章节',
+            'segments': [{'text': '   '}],
+            'tables': [{'columns': ['列1'], 'rows': [{'cells': ['  '], 'refs': [ref_id]}]}],
+        }]
+        with self.assertRaisesRegex(ValueError, '无可导出的正文章节'):
+            export_html(empty_unedit)
+
+        # Crucial: clearing full-document text in the editor MUST block export even when
+        # adaptive.chapters still holds the original 6 chapters (cleared-real / blank-editor / nbsp / citation-only)
+        blank_variants = (
+            '',
+            '   ',
+            '<p><br></p>',
+            '<div><br/></div>',
+            '<p>&nbsp;\u200b\u3000</p><hr><table><tr><td><br></td></tr></table>',
+            f'<p class="source-citation"><a class="cite" href="#source-{ref_id}" data-ref="{ref_id}">[{ref_id}]</a></p>',
+            '<svg viewBox="0 0 100 40"><title>仅元数据</title></svg>',
+        )
+        for html_body in blank_variants:
+            with self.subTest(cleared_with_chapters=html_body):
+                cleared_real = copy.deepcopy(compiled)
+                cleared_real['document_html'] = html_body
+                with self.assertRaisesRegex(ValueError, '无可导出的正文章节'):
+                    export_html(cleared_real)
+            with self.subTest(cleared_without_chapters=html_body):
+                blank_editor = copy.deepcopy(compiled)
+                blank_editor['adaptive']['chapters'] = []
+                blank_editor['document_html'] = html_body
+                with self.assertRaisesRegex(ValueError, '无可导出的正文章节'):
+                    export_html(blank_editor)
+            with self.subTest(cleared_classic_template=html_body):
+                cleared_classic = copy.deepcopy(self.report)
+                cleared_classic['document_html'] = html_body
+                with self.assertRaisesRegex(ValueError, '不能导出空结果'):
+                    export_html(cleared_classic)
+
+        # End-to-end store test: save_edit clearing body blocks export (writing 0 files),
+        # and undo_document_edit restores exportability.
+        self.workspace.write(edited)
+        after_clear = self.workspace.save_edit(edited['id'], {
+            'version': edited['version'],
+            'title': edited['title'],
+            'document_html': '<p><br></p>',
+        })
+        with self.assertRaisesRegex(ValueError, '无可导出的正文章节'):
+            self.exports.create(self.workspace, edited['id'], after_clear['version'])
+        self.assertFalse((self.data / 'report-exports').exists() and any((self.data / 'report-exports').iterdir()))
+        restored = self.workspace.save_edit(edited['id'], {
+            'version': after_clear['version'],
+            'undo_document_edit': True,
+        })
+        exported_after_undo = self.exports.create(self.workspace, edited['id'], restored['version'])
+        self.assertTrue(Path(exported_after_undo['path']).is_file())
+
 
 class ExportHandler:
     def __init__(self, workspace, path, body=None):

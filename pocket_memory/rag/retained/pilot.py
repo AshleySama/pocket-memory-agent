@@ -68,6 +68,31 @@ class LocalLlm(CustomLLM):
     def stream_complete(self, prompt, **kwargs):
         yield self.complete(prompt, **kwargs)
 
+_DEFAULT_ROOT_TAB_RE = re.compile(
+    r'^(?:首页|主页|主笔记|正文|默认|新页签|(?:页签|标签页)\s*(?:[0-9]+|[一二三四五六七八九十]+))$'
+)
+
+
+def is_custom_root_tab_name(tab_name, note_title=''):
+    t = (tab_name or '').strip()
+    if not t or _DEFAULT_ROOT_TAB_RE.fullmatch(t):
+        return False
+    if note_title and norm(t) == norm(note_title):
+        return False
+    return True
+
+
+def note_display_title(note, notes):
+    parent_id = note.get('parent_note_id')
+    parent = notes.get(parent_id) if parent_id is not None and notes is not None else None
+    if parent:
+        sub = (note.get('title') or note.get('tab_name') or '').strip()
+        return f"{parent['title']} / {sub}" if sub else parent['title']
+    if is_custom_root_tab_name(note.get('tab_name'), note.get('title')):
+        return f"{note['title']} / {note['tab_name'].strip()}"
+    return note['title']
+
+
 @timed('snapshot.sql_and_nodes')
 def load_nodes(database, ask_scope=None):
     from ..ask_scope import AskScope, ScopedNotes
@@ -87,8 +112,7 @@ def load_nodes(database, ask_scope=None):
         for row in rows:
             source_id = row[f'{kind}_id']
             source = (notes if kind == 'note' else documents)[source_id]
-            parent = notes.get(source.get('parent_note_id')) if kind == 'note' else None
-            title = (parent['title'] + ' / ' if parent else '') + source['title']
+            title = note_display_title(source, notes) if kind == 'note' else source['title']
             meta = {'source_key': f'{kind}:{source_id}', 'source_type': kind,
                     'source_id': source_id, 'chunk_id': row['id'], 'title': title,
                     'location': row['location'], 'kind': row['kind'] if kind == 'note' else 'document',
@@ -126,6 +150,9 @@ class Candidate:
                     matches.add(f'note:{key}')
                     children = [n for n in self.notes.values() if n['parent_note_id'] == key]
                     tab_refs = [n for n in children if (n['tab_name'] or n['title']) in question]
+                    root_tab = (entry.get('tab_name') or '').strip()
+                    if is_custom_root_tab_name(root_tab, entry['title']) and root_tab in question:
+                        tab_refs = [entry] + tab_refs
                     if tab_refs and len(quoted) == 1:
                         matches.discard(f'note:{key}')
                         matches.update(f'note:{n["id"]}' for n in tab_refs)

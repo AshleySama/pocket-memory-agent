@@ -1125,6 +1125,12 @@ function renderSidebar() {
     ? `自动整理：正在处理 ${pending} 篇`
     : "";
   $("#embedding-status").textContent = [embeddingText, intelligenceText].filter(Boolean).join("\n");
+  if (intelligence?.hardware_profile) {
+    renderHardwareProfileUi(intelligence.hardware_profile, intelligence.hardware_profile.mode);
+  }
+  if (intelligence) {
+    renderProviderTrustUi(intelligence);
+  }
 
   renderStatsPanel();
   populateFolderSelect();
@@ -1228,13 +1234,55 @@ function renderAiSummary(note) {
   return `<span class="result-note-ai-summary" title="AI 整理说明：${escapeHtml(summary)}">${escapeHtml(summary)}</span>`;
 }
 
+function hasNoteTable(value = "") {
+  const lines = String(value || "").split(/\r?\n/);
+  let mdRows = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^\|.+\|$/.test(line)) {
+      mdRows += 1;
+      if (mdRows >= 2) return true;
+    } else {
+      mdRows = 0;
+    }
+    if ((raw.match(/\t/g) || []).length >= 2) return true;
+  }
+  return false;
+}
+
 function resultPreviewText(value = "") {
   // The editor preserves a small formatting whitelist. A list card is only an
-  // overview, so formatting markup must never leak into its plain-text excerpt.
-  return String(value)
-    .replace(/<\/?(?:strong|em|u|span)(?:\s+[^>]*)?>/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  // overview, so formatting markup and raw Markdown syntax should not clutter it.
+  const cleanedLines = [];
+  for (const rawLine of String(value || "").split(/\r?\n/)) {
+    let line = rawLine
+      .replace(/<\/?(?:strong|em|u|span)(?:\s+[^>]*)?>/gi, "")
+      .trim();
+    if (!line) continue;
+    // Skip Markdown table alignment separator rows such as | --- | :---: |
+    if (/^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line)) continue;
+    // Convert Markdown pipe table rows into compact dot-separated fields
+    if (/^\|.+\|$/.test(line)) {
+      line = line
+        .replace(/^\|\s*/, "")
+        .replace(/\s*\|$/, "")
+        .split(/\s*\|\s*/)
+        .filter(Boolean)
+        .join(" · ");
+    }
+    line = line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s*/, "")
+      .replace(/^[-*+]\s+\[[ xX]\]\s+/, "")
+      .replace(/\[\[([^\]]+)\]\]/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/(\*\*|__)(.*?)\1/g, "$2")
+      .replace(/`([^`]+)`/g, "$1")
+      .trim();
+    if (line) cleanedLines.push(line);
+  }
+  return cleanedLines.join(" ").replace(/\s+/g, " ").trim();
 }
 
 function renderSearchReason(note) {
@@ -1242,11 +1290,42 @@ function renderSearchReason(note) {
   return `<span class="score-chip" title="向量相似度，当前低于 0.50 不返回">语义 ${Number(note.search_score).toFixed(2)}</span>`;
 }
 
+function answerSourceCartIdentity(source) {
+  if (!source) return null;
+  if (source.source_type === "document") {
+    const docId = Number(source.source_id ?? source.id);
+    return Number.isSafeInteger(docId) && docId > 0
+      ? { kind: "document", id: docId, title: String(source.title || "导入文档") }
+      : null;
+  }
+  const rootNoteId = Number(source.parent_note_id ?? source.source_id ?? source.id);
+  return Number.isSafeInteger(rootNoteId) && rootNoteId > 0
+    ? { kind: "note", id: rootNoteId, title: String(source.title || "未命名笔记") }
+    : null;
+}
+
+function answerSourceLocationHint(source) {
+  const tab = String(source?.tab_name || "").trim();
+  if (tab) return `页签：${tab}`;
+  const rawLoc = String(source?.location || (Array.isArray(source?.evidence_locations) ? source.evidence_locations[0] : "") || "").trim();
+  const cleaned = rawLoc
+    .replace(/\s*(?:[·•]\s*)?(?:原文)?字符(?:\s*\d|位置).*$/u, "")
+    .replace(/\s*[·•]\s*\d+\s*[–—-]\s*\d+.*$/u, "")
+    .trim();
+  if (cleaned && !/^(?:原文|完整保存正文|保存正文|原文证据组)$/.test(cleaned)) return cleaned;
+  return source?.source_type === "document" ? "导入文档" : "本地笔记";
+}
+
 function answerSourceLink(source, label, className) {
   // Keep the backend's citation identity and opening target together. Titles
   // and evidence are user content, so every inserted value stays escaped.
+  const cartItem = answerSourceCartIdentity(source);
+  const cartAttrs = cartItem
+    ? ` data-doc-cart-kind="${escapeHtml(cartItem.kind)}" data-doc-cart-id="${cartItem.id}"`
+    : "";
+  const locationHint = answerSourceLocationHint(source);
   return source.url
-    ? `<a class="${className}" href="#" data-doc-url="${escapeHtml(source.url)}" data-doc-title="${escapeHtml(source.title || "")}" data-doc-exact="${Object.hasOwn(source, 'display_evidence')}" data-doc-ranges="${escapeHtml(JSON.stringify(source.display_document_spans ?? []))}"${source.source_type === 'note' && Object.hasOwn(source, 'display_spans') ? ` data-doc-note-ranges="${escapeHtml(JSON.stringify(source.display_spans))}"` : ''} data-doc-evidence="${escapeHtml(source.display_evidence ?? source.evidence ?? "")}">${escapeHtml(label)}</a>`
+    ? `<a class="${className}" href="#" data-doc-url="${escapeHtml(source.url)}" data-doc-title="${escapeHtml(source.title || "")}" data-doc-location="${escapeHtml(locationHint)}"${cartAttrs} data-doc-exact="${Object.hasOwn(source, 'display_evidence')}" data-doc-ranges="${escapeHtml(JSON.stringify(source.display_document_spans ?? []))}"${source.source_type === 'note' && Object.hasOwn(source, 'display_spans') ? ` data-doc-note-ranges="${escapeHtml(JSON.stringify(source.display_spans))}"` : ''} data-doc-evidence="${escapeHtml(source.display_evidence ?? source.evidence ?? "")}">${escapeHtml(label)}</a>`
     : `<span class="${className}">${escapeHtml(label)}</span>`;
 }
 
@@ -1259,6 +1338,35 @@ function documentLinkOptions(link) {
     try { const value = JSON.parse(link.dataset.docNoteRanges); if (Array.isArray(value)) noteSpans = value; } catch (_) { /* stale or invalid references never use a text fallback */ }
   }
   return { exactEvidence: link.dataset.docExact === 'true', documentSpans: spans, noteSpans };
+}
+
+function renderSafeAnswerInline(rawText, byIndex = null) {
+  const src = String(rawText || "");
+  const citeTokens = [];
+  const withPlaceholders = byIndex
+    ? src.replace(/\[(\d+)\]/g, (match, num) => {
+        const source = byIndex.get(num);
+        if (!source) return match;
+        const idx = citeTokens.push(answerSourceLink(source, match, "answer-citation")) - 1;
+        return `\uE000CITE${idx}\uE001`;
+      })
+    : src;
+  let safe = escapeHtml(withPlaceholders);
+  const codeTokens = [];
+  safe = safe.replace(/`([^`\r\n]{1,120})`/g, (_m, inner) => {
+    const idx = codeTokens.push(`<code class="answer-inline-code">${inner}</code>`) - 1;
+    return `\uE000CODE${idx}\uE001`;
+  });
+  // Render paired **bold** emphasis only; never touch single '*' or underscores like Q4_K_M.
+  safe = safe.replace(/\*\*([^\r\n*]+(?:\*(?!\*)[^\r\n*]+)*)\*\*/g, (_m, inner) => {
+    const trimmed = inner.trim();
+    return trimmed ? `<strong>${inner}</strong>` : _m;
+  });
+  safe = safe.replace(/\uE000CODE(\d+)\uE001/g, (_m, idx) => codeTokens[Number(idx)] ?? "");
+  if (citeTokens.length) {
+    safe = safe.replace(/\uE000CITE(\d+)\uE001/g, (_m, idx) => citeTokens[Number(idx)] ?? "");
+  }
+  return safe;
 }
 
 function renderAnswerText(answer, sources = [], { sharedSource = false } = {}) {
@@ -1274,17 +1382,7 @@ function renderAnswerText(answer, sources = [], { sharedSource = false } = {}) {
   }
   const references = (value) => [...new Set([...value.matchAll(/\[(\d+)\]/g)]
     .map((match) => match[1]).filter((index) => byIndex.has(index)))];
-  const inline = (value) => {
-    let cursor = 0;
-    let html = "";
-    for (const match of value.matchAll(/\[(\d+)\]/g)) {
-      html += escapeHtml(value.slice(cursor, match.index));
-      const source = byIndex.get(match[1]);
-      html += source ? answerSourceLink(source, match[0], "answer-citation") : escapeHtml(match[0]);
-      cursor = match.index + match[0].length;
-    }
-    return html + escapeHtml(value.slice(cursor));
-  };
+  const inline = (value) => renderSafeAnswerInline(value, byIndex);
   if (references(text).length < 2) return inline(text);
 
   // Group only adjacent lines with the same explicit references. Never sort
@@ -1314,7 +1412,7 @@ function renderSharedSourceAnswer(answer, source) {
   const cited = paragraph => [...paragraph.matchAll(/\[(\d+)\]/g)].map(match => match[1]);
   if (paragraphs.filter(paragraph => cited(paragraph).includes(index)).length < 2
       || paragraphs.some(paragraph => cited(paragraph).some(value => value !== index))) return '';
-  const withoutReference = paragraph => escapeHtml(paragraph.replace(/\[(\d+)\]/g, (match, value) => value === index ? '' : match).trim());
+  const withoutReference = paragraph => renderSafeAnswerInline(paragraph.replace(/\[(\d+)\]/g, (match, value) => value === index ? '' : match).trim());
   let html = '', list = [];
   const flush = () => {
     if (list.length) html += `<ul class="answer-record-list">${list.map(text => `<li>${text}</li>`).join('')}</ul>`;
@@ -1322,7 +1420,7 @@ function renderSharedSourceAnswer(answer, source) {
   };
   for (const paragraph of paragraphs) {
     if (cited(paragraph).includes(index)) list.push(withoutReference(paragraph));
-    else { flush(); html += `<p class="answer-prose">${escapeHtml(paragraph)}</p>`; }
+    else { flush(); html += `<p class="answer-prose">${renderSafeAnswerInline(paragraph)}</p>`; }
   }
   flush();
   return `<div class="answer-shared-source"><div class="answer-group-sources">${answerSourceLink(source, `[${index}] ${source.title || '未命名资料'}`, 'answer-source-label')}</div>${html}</div>`;
@@ -1474,8 +1572,16 @@ function renderAnswerSource(source) {
   const matchedTerms = Array.isArray(source.matched_terms) ? source.matched_terms.filter((term) => typeof term === "string" && term) : [];
   const evidenceTerms = evidence.split(/\r?\n/).map((term) => term.trim()).filter(Boolean);
   const meta = answerSourceMeta(source);
+  const cartItem = answerSourceCartIdentity(source);
+  const inCart = cartItem ? isInCompilationCart(cartItem.kind, cartItem.id) : false;
+  const cartBtn = cartItem
+    ? `<button class="source-cart-btn${inCart ? " active" : ""}" type="button" data-cart-toggle="1" data-cart-kind="${escapeHtml(cartItem.kind)}" data-cart-id="${cartItem.id}" data-cart-title="${escapeHtml(cartItem.title)}" title="${inCart ? "从汇编篮移除" : "加入资料汇编暂存篮"}">${inCart ? "✓ 已入汇编篮" : "＋加入汇编篮"}</button>`
+    : "";
   return `<div class="answer-source">
-    <b>[${escapeHtml(source.index)}] ${escapeHtml(source.title || "未命名资料")}</b>
+    <div class="answer-source-head">
+      <b>[${escapeHtml(source.index)}] ${escapeHtml(source.title || "未命名资料")}</b>
+      ${cartBtn}
+    </div>
     ${meta ? `<div class="source-reference-meta">${meta}</div>` : ""}
     ${source.url ? answerSourceLink(source, "打开参考文档", "source-link") : ""}
     ${evidence ? `<div class="evidence-box"><strong>证据句</strong>${highlightText(evidence, matchedTerms)}</div>` : ""}
@@ -1723,6 +1829,7 @@ function renderNoteHtml(note, terms) {
         <h3 class="editable-note-title" data-action="edit-title" data-id="${note.id}" title="编辑模式下可修改标题">${note.pinned ? `${tablerIcon("pinned", "pin-title-icon")} ` : ""}${highlightText(note.title, terms)}</h3>
         <div class="note-header-actions">
           <div class="note-mark-actions" role="group" aria-label="标记笔记">
+            ${note.source_type === "welcome" ? "" : `<button class="ghost note-action-btn source-cart-btn${isInCompilationCart("note", note.parent_note_id || note.id) ? " active" : ""}" data-cart-toggle="1" data-cart-kind="note" data-cart-id="${note.parent_note_id || note.id}" data-cart-title="${escapeHtml(note.title || "未命名笔记")}" type="button" title="${isInCompilationCart("note", note.parent_note_id || note.id) ? "从汇编篮移除" : "加入资料汇编暂存篮"}">${isInCompilationCart("note", note.parent_note_id || note.id) ? "✓ 汇编篮" : "＋汇编"}</button>`}
             <button class="ghost note-action-btn pin-btn ${note.pinned ? "active" : ""}" data-action="pin" data-id="${note.id}" type="button" title="${note.pinned ? "取消置顶" : "置顶"}" aria-label="${note.pinned ? "取消置顶" : "置顶"}" aria-pressed="${Boolean(note.pinned)}">${tablerIcon("pinned", "editor-control-icon")}</button>
             <button class="ghost note-action-btn favorite-btn ${note.favorite ? "active" : ""}" data-action="favorite" data-id="${note.id}" type="button" title="${note.favorite ? "取消收藏" : "收藏"}" aria-label="${note.favorite ? "取消收藏" : "收藏"}" aria-pressed="${Boolean(note.favorite)}">${tablerIcon("heart", "editor-control-icon")}</button>
           </div>
@@ -1785,7 +1892,7 @@ function renderReferenceNoteHtml(note, terms = [], { citationEvidence = "", cita
     </article>`;
 }
 
-function renderReferenceBody(note, terms, citationEvidence, citationSpans, sourcePreview) {
+function renderReferenceBody(note, terms, citationEvidence, citationSpans, sourcePreview, suppressUnlocatedNotice = false) {
   if (sourcePreview && !Array.isArray(citationSpans)) citationSpans = [];
   const exact = Array.isArray(citationSpans);
   const content = note.content
@@ -1797,7 +1904,7 @@ function renderReferenceBody(note, terms, citationEvidence, citationSpans, sourc
     const text = exact ? renderCitationNoteSlice(note.ocr_text, 0, ocrSpans, escapeHtml) : highlightText(note.ocr_text, terms);
     ocr = `<section class="reference-ocr"><strong>图片识别文字</strong><pre>${text}</pre></section>`;
   }
-  const notice = exact && !content.includes('<mark>') && !ocr.includes('<mark>')
+  const notice = exact && !suppressUnlocatedNotice && !content.includes('<mark>') && !ocr.includes('<mark>')
     ? '<p class="muted" role="status">未定位：未能确认这处原文的位置，请在来源中核对。</p>' : '';
   return `${notice}<div class="note-content reference-note-content">${content}</div>${ocr}`;
 }
@@ -1821,10 +1928,12 @@ function renderResultNote(note, terms, index) {
   const tabMatch = String(primaryMatch.source_url || "").match(/[?&]tab_id=(\d+)/);
   const resultTabId = tabMatch ? Number(tabMatch[1]) : null;
   const isWelcome = note.source_type === "welcome";
-  const metaDetails = `<span class="result-note-location" title="${escapeHtml(matchLocation)}">${escapeHtml(matchLocation)}</span>${renderAiSummary(note)}`;
+  const structChip = !isWelcome && hasNoteTable(note.content) ? '<span class="result-struct-chip">含表格</span>' : "";
+  const metaDetails = `<span class="result-note-location" title="${escapeHtml(matchLocation)}">${escapeHtml(matchLocation)}</span>${structChip}${renderAiSummary(note)}`;
   const metaDate = note.updated_at ? `<time class="result-note-date" datetime="${escapeHtml(note.updated_at.slice(0, 10))}">${escapeHtml(note.updated_at.slice(0, 10))}</time>` : "";
   const selectable = state.reportSelectionMode && !isWelcome;
   const selectedForReport = selectable && isReportSourceSelected("note", note.id);
+  const inCart = !isWelcome && isInCompilationCart("note", note.id);
   // 搜索命中、欢迎笔记和报告选择模式不支持拖拽；在分区视图中仍可拖到左侧其他分区。
   const draggable = canManuallyReorderNotes() && !isWelcome;
   const dragAttributes = draggable ? ` data-drag-note-id="${note.id}" draggable="true"` : "";
@@ -1835,12 +1944,13 @@ function renderResultNote(note, terms, index) {
         ${isWelcome ? "" : `<span class="result-index">${index + 1}</span>`}
         <span class="result-note-main">
           <span class="result-note-title">${highlightText(note.title || "未命名笔记", terms)}</span>
-          <span class="result-note-excerpt">${renderWikiLinks(preview, terms)}</span>
+          <span class="result-note-excerpt">${highlightText(preview, terms)}</span>
         </span>
         ${note.attachment_path ? '<span class="result-type">图文</span>' : ""}
         <span class="result-note-meta"><span class="result-note-meta-details">${metaDetails}</span>${metaDate}</span>
       </button>
       <div class="result-note-actions" aria-label="笔记操作">
+        ${isWelcome ? "" : `<button class="result-card-action cart-action-btn${inCart ? " active" : ""}" data-cart-toggle="1" data-cart-kind="note" data-cart-id="${note.id}" data-cart-title="${escapeHtml(note.title || "未命名笔记")}" type="button" title="${inCart ? "从汇编篮移除" : "加入资料汇编篮"}" aria-label="${inCart ? "从汇编篮移除" : "加入资料汇编篮"}">${inCart ? "✓" : "＋"}</button>`}
         <button class="result-card-action danger delete-note-btn" data-action="delete" data-id="${note.id}" type="button" title="删除笔记" aria-label="删除笔记">${tablerIcon("trash", "trash-icon")}</button>
         <button class="result-card-action pin-btn ${note.pinned ? "active" : ""}" data-action="pin" data-id="${note.id}" type="button" title="${note.pinned ? "取消置顶" : "置顶"}" aria-label="${note.pinned ? "取消置顶" : "置顶"}">${tablerIcon("pinned", "pin-icon")}</button>
         <button class="result-card-action favorite-btn ${note.favorite ? "active" : ""}" data-action="favorite" data-id="${note.id}" type="button" title="${note.favorite ? "取消收藏" : "收藏"}" aria-label="${note.favorite ? "取消收藏" : "收藏"}">${note.favorite ? "♥" : "♡"}</button>
@@ -1856,10 +1966,11 @@ function renderResultDocument(document, index) {
     ? `${matches.length} 个相关切片${primaryMatch.source_location ? ` · ${primaryMatch.source_location}` : ""}`
     : `${document.file_type.toUpperCase()} · ${document.chunk_count || 0} 个切片`;
   const preview = primaryMatch
-    ? primaryMatch.matched_excerpt || "已命中相关内容，打开后可查看定位切片。"
+    ? resultPreviewText(primaryMatch.matched_excerpt) || "已命中相关内容，打开后可查看定位切片。"
     : document.status === "ready" ? "已建立本地切片索引，可用于智能问答与引用定位。" : status;
   const selectable = state.reportSelectionMode && document.status === "ready";
   const selectedForReport = selectable && isReportSourceSelected("document", document.id);
+  const inCart = document.status === "ready" && isInCompilationCart("document", document.id);
   return `
     <article class="result-note document-result-card${selectedForReport ? " report-source-selected" : ""}" data-document-id="${document.id}">
       ${selectable ? `<button class="report-source-toggle ${selectedForReport ? "selected" : ""}" data-report-source-kind="document" data-report-source-id="${document.id}" type="button" aria-label="${selectedForReport ? "取消选择" : "选择资料"}" title="${selectedForReport ? "取消选择" : "选择为汇编资料"}">${selectedForReport ? "✓" : ""}</button>` : ""}
@@ -1873,6 +1984,7 @@ function renderResultDocument(document, index) {
         <span class="result-note-meta"><span class="result-note-meta-details"><span class="result-note-location" title="${escapeHtml(location)}">${escapeHtml(location)}</span></span>${document.updated_at ? `<time class="result-note-date" datetime="${escapeHtml(document.updated_at.slice(0, 10))}">${escapeHtml(document.updated_at.slice(0, 10))}</time>` : ""}</span>
       </button>
       <div class="result-note-actions" aria-label="文档操作">
+        ${document.status === "ready" ? `<button class="result-card-action cart-action-btn${inCart ? " active" : ""}" data-cart-toggle="1" data-cart-kind="document" data-cart-id="${document.id}" data-cart-title="${escapeHtml(document.original_name || "导入文档")}" type="button" title="${inCart ? "从汇编篮移除" : "加入资料汇编篮"}" aria-label="${inCart ? "从汇编篮移除" : "加入资料汇编篮"}">${inCart ? "✓" : "＋"}</button>` : ""}
         <button class="result-card-action danger delete-note-btn" data-document-card-action="delete" data-document-id="${document.id}" type="button" title="删除文档" aria-label="删除文档">${tablerIcon("trash", "trash-icon")}</button>
       </div>
     </article>`;
@@ -2123,11 +2235,14 @@ function renderTimeline() {
     const index = note.source_type === "welcome" ? null : userNoteIndex++;
     return renderResultNote(note, terms, index);
   }).join("");
+  const showIndexBadges = Boolean($("#search").value.trim());
+  $("#timeline").classList.toggle("browse-clean-list", !showIndexBadges);
   $("#timeline").innerHTML = notesHtml
     + visibleDocuments.map((document, index) => renderResultDocument(document, userNoteIndex + index)).join("") + emptyState;
   renderReportSelectionBar();
   highlightSearchMatch();
   renderEditorDock(terms);
+  syncCompilationCartDom();
 }
 
 let _lastSearchQuery = "";
@@ -2963,12 +3078,14 @@ function renderAskWaiting(question, text, scope) {
 function renderSourcePreview(preview) {
   const items = (preview?.items || []).filter((item) => item.id && Array.isArray(item.quotes)
     && item.quotes.length && item.quotes.every((quote) => typeof quote === "string")
-    && /^\/api\/notes\/\d+(?:\?tab_id=\d+)?$/.test(item.url || ""));
+    && (/^\/api\/notes\/\d+(?:\?tab_id=\d+)?$/.test(item.url || "")
+      || /^\/api\/documents\/\d+\/file(?:\?chunk_id=\d+)?$/.test(item.url || "")));
   if (!items.length) return "";
   const groups = new Map();
   for (const item of items) {
     // Keep page identity: identical titles can belong to different notes or tabs.
-    const key = JSON.stringify([item.url, item.tab_name || ""]);
+    const docGroupUrl = (item.source_type === "document") ? String(item.url || "").split("?")[0] : item.url;
+    const key = JSON.stringify([docGroupUrl, item.tab_name || ""]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
@@ -2976,11 +3093,11 @@ function renderSourcePreview(preview) {
     <summary class="source-preview-heading"><strong>查看相关原文</strong><span>${groups.size} 个来源 · ${items.length} 处片段</span></summary>
     <p class="source-preview-notice">相关原文，尚未整理为回答。可能包含不符合提问条件的内容，以最终回答及引用为准。</p>
     <div class="source-preview-list">${[...groups.values()].map((group) => `<details class="source-preview-item">
-      <summary><span>${escapeHtml(group[0].title)}</span><small>${escapeHtml([group[0].tab_name ? `页签：${group[0].tab_name}` : "", `${group.length} 处片段`].filter(Boolean).join(" · "))}</small></summary>
+      <summary><span>${escapeHtml(group[0].title)}</span><small>${escapeHtml([group[0].source_type === "document" ? "导入文档" : (group[0].tab_name ? `页签：${group[0].tab_name}` : ""), `${group.length} 处片段`].filter(Boolean).join(" · "))}</small></summary>
       ${group.map((item) => `<div class="source-preview-fragment">
         <p class="source-preview-location">${escapeHtml(item.location || "原文")}</p>
         <div class="source-preview-quotes">${item.quotes.map((quote) => `<blockquote>${escapeHtml(quote)}</blockquote>`).join("")}</div>
-        <span data-source-preview-id="${escapeHtml(item.id)}">${answerSourceLink({ ...item, source_type: 'note', display_evidence: item.quotes.join("\n"), display_spans: Array.isArray(item.display_spans) ? item.display_spans : [] }, "打开这处原文", "source-link")}</span>
+        <span data-source-preview-id="${escapeHtml(item.id)}">${answerSourceLink({ ...item, source_type: item.source_type || 'note', display_evidence: item.quotes.join("\n"), display_spans: Array.isArray(item.display_spans) ? item.display_spans : [] }, "打开这处原文", "source-link")}</span>
       </div>`).join("")}
     </details>`).join("")}</div></details>`;
 }
@@ -4529,11 +4646,10 @@ function renderTabsBar(tabsBar, tabs, activeId) {
   const chips = tabs.map((tab, index) => {
     const isActive = tab.id === activeId;
     const displayName = tab.tab_name || `页签${index + 1}`;
-    const visibleName = `${isActive ? ">" : ""}${displayName}`;
     const color = tabColor(displayName);
-    return `<button class="tab-chip ${isActive ? "active" : ""}" data-tab-id="${tab.id}" style="--tab-color:${color}" title="${escapeHtml(displayName)}">
+    return `<button class="tab-chip ${isActive ? "active" : ""}" data-tab-id="${tab.id}" aria-selected="${isActive}" style="--tab-color:${color}" title="${escapeHtml(displayName)}">
       <span class="tab-dot" style="background:${color}"></span>
-      <span class="tab-label" data-tab-id="${tab.id}" data-tab-name="${escapeHtml(displayName)}">${escapeHtml(visibleName)}</span>
+      <span class="tab-label" data-tab-id="${tab.id}" data-tab-name="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
     </button>`;
   }).join("");
   const addButton = isReference ? "" : `<button class="tab-add-btn" data-action="add-tab-inline" data-note-id="${noteId}" type="button" aria-label="新增页签" title="新增页签：将同一主题拆分为背景、方案、行动项等独立内容"><span class="tab-add-icon" aria-hidden="true">+</span><span class="tab-add-label">新增页签</span></button>`;
@@ -4548,10 +4664,19 @@ async function switchTab(noteId, tabId, { focusEditor = false, highlightTerms = 
   // Keep the original preview identity through manual tab navigation. Equal
   // text in a different tab must never become a replacement location.
   sourcePreview = isReference && (sourcePreview || Array.isArray(tabsBar.sourcePreviewSpans));
+  const isUncitedSiblingTab = Boolean(
+    isReference && !sourcePreview && tabsBar.referenceTargetTabId && Number(tabId) !== Number(tabsBar.referenceTargetTabId)
+  );
   if (sourcePreview) {
     noteSpans = Array.isArray(noteSpans) ? noteSpans : (tabsBar.sourcePreviewSpans || []);
     tabsBar.sourcePreviewSpans = noteSpans;
     highlightTerms = [];
+  } else if (isReference && Array.isArray(tabsBar.referenceNoteSpans)) {
+    noteSpans = Array.isArray(noteSpans) ? noteSpans : tabsBar.referenceNoteSpans;
+    highlightTerms = [];
+  } else if (isReference && tabsBar.referenceTargetTabId && Number(tabId) === Number(tabsBar.referenceTargetTabId)) {
+    highlightTerms = highlightTerms.length ? highlightTerms : (tabsBar.referenceHighlightTerms || []);
+    citationEvidence = citationEvidence || (tabsBar.referenceCitationEvidence || "");
   }
   if (!isReference && !await prepareEditorNavigation()) return false;
   const loadToken = String(Number(tabsBar.dataset.loadToken || 0) + 1);
@@ -4565,7 +4690,7 @@ async function switchTab(noteId, tabId, { focusEditor = false, highlightTerms = 
     tabsBar.dataset.activeTab = tabId;
     contentEl.dataset.activeTab = tabId;
     contentEl.innerHTML = isReference
-      ? renderReferenceBody(tabNote, highlightTerms, citationEvidence, citationSpans, sourcePreview)
+      ? renderReferenceBody(tabNote, highlightTerms, citationEvidence, citationSpans, sourcePreview, isUncitedSiblingTab)
       : renderNoteBody(tabNote, highlightTerms);
     if (!isReference) {
       state.draftNoteSources.set(Number(tabId), tabNote);
@@ -4938,6 +5063,8 @@ async function loadSettingsDialog() {
     updateAiModeLabel();
     $("#ai-warmup-on-start").checked = settings.ai_warmup_on_start !== false;
     updateAiWarmupLabel();
+    renderHardwareProfileUi(settings.hardware_profile, settings.performance_mode);
+    populateDualModeSettingsUi(settings);
     SETTINGS_REMOTE_CONTROLS.forEach((selector) => { $(selector).disabled = false; });
     setSettingsLoadStatus();
     refreshModelStatus(requestContext);
@@ -4981,7 +5108,11 @@ async function refreshModelStatus({ signal, isCurrent = () => true } = {}) {
   try {
     const status = await request("/api/intelligence/status", { signal });
     if (!isCurrent()) return;
-    if (status.warming) {
+    if (status.is_remote) {
+      el.textContent = status.available
+        ? `当前使用增强模式：${status.ai_provider_label || status.ai_provider}（${status.remote_model_name || "未命名模型"}）`
+        : `${status.reason || "增强模式待配置"}`;
+    } else if (status.warming) {
       el.textContent = "模型正在后台预热...";
     } else if (!status.available) {
       el.textContent = `模型不可用：${status.reason || "未返回具体原因"}`;
@@ -4990,11 +5121,13 @@ async function refreshModelStatus({ signal, isCurrent = () => true } = {}) {
         ? "模型已加载"
         : "模型未加载（内存已释放）";
     }
+    renderProviderTrustUi(status);
     const unloadButton = $("#unload-model-btn");
-    const canRetry = status.can_retry === true && !status.warming && !status.model_loaded;
+    const canRetry = !status.is_remote && status.can_retry === true && !status.warming && !status.model_loaded;
     unloadButton.dataset.action = canRetry ? "retry" : "unload";
-    unloadButton.disabled = status.warming || (!status.model_loaded && !canRetry);
-    unloadButton.textContent = status.warming ? "加载中…"
+    unloadButton.disabled = status.is_remote || status.warming || (!status.model_loaded && !canRetry);
+    unloadButton.textContent = status.is_remote ? "本机内存已释放"
+      : status.warming ? "加载中…"
       : status.model_loaded ? "释放模型内存" : canRetry ? "重新加载" : "当前未加载";
     if (status.warming && $("#settings-dialog").open) {
       modelStatusPollTimer = setTimeout(() => {
@@ -5451,6 +5584,10 @@ async function openDoc(url, title, evidence = "", options = {}) {
       rememberAskCurrentNote(note, 'reference');
       const tabsBar = $("#doc-preview-body .note-tabs-bar");
       if (tabsBar) {
+        tabsBar.referenceTargetTabId = tabId || noteId;
+        if (Array.isArray(noteSpans)) tabsBar.referenceNoteSpans = noteSpans;
+        tabsBar.referenceHighlightTerms = terms;
+        tabsBar.referenceCitationEvidence = evidence;
         if (options.sourcePreview) tabsBar.sourcePreviewSpans = noteSpans;
         if (tabId && tabId !== noteId) {
           tabsBar.dataset.activeTab = tabId;
@@ -5663,6 +5800,8 @@ request("/api/settings").then((settings) => {
     applyTheme(settings.theme);
   }
   if (settings.background) applyBackground(settings.background);
+  renderHardwareProfileUi(settings.hardware_profile, settings.performance_mode);
+  populateDualModeSettingsUi(settings);
 }).catch(() => { /* 忽略，不影响主功能 */ });
 
 // 问答面板初始引导
@@ -6010,12 +6149,25 @@ function showOnboardingDialog(force = true) {
     renderDots();
   };
 
+  const liteBootLabel = $("#onboarding-lite-bootstrap");
+  if (liteBootLabel) {
+    liteBootLabel.hidden = true;
+    request("/api/models/default-download").then((dl) => {
+      if (dl && dl.installed === false) liteBootLabel.hidden = false;
+    }).catch(() => {});
+  }
+
   prevBtn.addEventListener("click", () => {
     if (step > 1) { step--; renderStep(); }
   });
   nextBtn.addEventListener("click", () => {
     if (step < totalSteps) { step++; renderStep(); }
-    else { dlg.close(); }
+    else {
+      if (liteBootLabel && !liteBootLabel.hidden && $("#onboarding-auto-prepare-model")?.checked) {
+        void startSilentLiteModelDownload();
+      }
+      dlg.close();
+    }
   });
 
   // 无论以何种方式关闭（Esc、backdrop、按钮）都标记为已引导
@@ -6390,7 +6542,8 @@ function exportReportHtml() {
 }
 
 $("#report-button").addEventListener("click", () => {
-  window.location.href = "/reports.html";
+  const count = readCompilationCart().length;
+  window.location.href = count > 0 ? "/reports.html?from_cart=1" : "/reports.html";
 });
 
 $("#report-cancel-selection").addEventListener("click", () => leaveReportSelection({ clear: true }));
@@ -6472,3 +6625,801 @@ window.PocketOfficeHost = {
   },
   refresh: () => refresh(),
 };
+
+/* ---- Phase 1 Workbench Polish: Compilation Cart, Citation Hover Peek & Performance Mode ---- */
+
+function readCompilationCart() {
+  try {
+    const raw = localStorage.getItem("pm-compilation-cart-v1");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item
+      && (item.kind === "note" || item.kind === "document")
+      && Number.isSafeInteger(Number(item.id))
+      && Number(item.id) > 0)
+      .slice(0, 8)
+      .map((item) => ({ kind: item.kind, id: Number(item.id), title: String(item.title || "") }));
+  } catch (_) {
+    return [];
+  }
+}
+
+function writeCompilationCart(items) {
+  try {
+    if (!items || !items.length) localStorage.removeItem("pm-compilation-cart-v1");
+    else localStorage.setItem("pm-compilation-cart-v1", JSON.stringify(items.slice(0, 8)));
+  } catch (_) { /* ignore storage quota errors */ }
+  syncCompilationCartDom();
+}
+
+function isInCompilationCart(kind, id) {
+  const targetId = Number(id);
+  return readCompilationCart().some((item) => item.kind === kind && item.id === targetId);
+}
+
+function toggleCompilationCartItem(kind, id, title = "") {
+  const numId = Number(id);
+  if (!Number.isSafeInteger(numId) || numId <= 0) return false;
+  const items = readCompilationCart();
+  const idx = items.findIndex((item) => item.kind === kind && item.id === numId);
+  if (idx >= 0) {
+    items.splice(idx, 1);
+    writeCompilationCart(items);
+    return false;
+  }
+  if (items.length >= 8) {
+    showToast("汇编篮最多暂存 8 份资料", "可先进入资料汇编生成一份文稿，或移除部分资料");
+    return false;
+  }
+  items.push({ kind, id: numId, title: String(title || (kind === "document" ? "导入文档" : "笔记")) });
+  writeCompilationCart(items);
+  return true;
+}
+
+function syncCompilationCartDom() {
+  const items = readCompilationCart();
+  const count = items.length;
+  document.body.classList.toggle("has-compilation-cart", count > 0);
+  const badge = $("#report-cart-badge");
+  if (badge) {
+    badge.hidden = count === 0;
+    badge.textContent = String(count);
+  }
+  const bar = $("#compilation-cart-bar");
+  if (bar) {
+    bar.hidden = count === 0;
+    if (count > 0) {
+      const previewNames = items.slice(0, 2).map((item) => item.title || "资料").join("、");
+      const suffix = count > 2 ? ` 等` : "";
+      bar.innerHTML = `
+        <span class="compilation-cart-summary" title="${escapeHtml(items.map((i) => i.title).join("、"))}">汇编篮已选 <b>${count}</b> 份（${escapeHtml(previewNames)}${suffix}）</span>
+        <button type="button" class="compilation-cart-go" data-cart-action="go">去生成文稿 ↗</button>
+        <button type="button" class="compilation-cart-clear" data-cart-action="clear" title="清空汇编暂存篮">清空</button>`;
+    }
+  }
+  document.querySelectorAll("[data-cart-toggle]").forEach((btn) => {
+    const inCart = isInCompilationCart(btn.dataset.cartKind, btn.dataset.cartId);
+    btn.classList.toggle("active", inCart);
+    if (btn.classList.contains("cart-action-btn")) {
+      btn.textContent = inCart ? "✓" : "＋";
+      btn.title = inCart ? "从汇编篮移除" : "加入资料汇编篮";
+      btn.setAttribute("aria-label", btn.title);
+    } else if (btn.classList.contains("citation-peek-btn")) {
+      btn.textContent = inCart ? "✓ 已在汇编篮" : "＋加入汇编篮";
+    } else if (btn.closest(".note-mark-actions")) {
+      btn.textContent = inCart ? "✓ 汇编篮" : "＋汇编";
+      btn.title = inCart ? "从汇编篮移除" : "加入资料汇编暂存篮";
+    } else {
+      btn.textContent = inCart ? "✓ 已入汇编篮" : "＋加入汇编篮";
+      btn.title = inCart ? "从汇编篮移除" : "加入资料汇编暂存篮";
+    }
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const toggleBtn = event.target.closest("[data-cart-toggle]");
+  if (toggleBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleCompilationCartItem(toggleBtn.dataset.cartKind, toggleBtn.dataset.cartId, toggleBtn.dataset.cartTitle);
+    return;
+  }
+  const cartAction = event.target.closest("[data-cart-action]");
+  if (cartAction) {
+    event.preventDefault();
+    if (cartAction.dataset.cartAction === "go") {
+      window.location.href = "/reports.html?from_cart=1";
+    } else if (cartAction.dataset.cartAction === "clear") {
+      writeCompilationCart([]);
+    }
+  }
+});
+
+/* ---- Citation [1] Hover / Focus Peek Popover ---- */
+(() => {
+  let showTimer = null;
+  let hideTimer = null;
+  let activeAnchor = null;
+
+  function hidePeek() {
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    activeAnchor = null;
+    const pop = $("#citation-peek-popover");
+    if (pop) pop.hidden = true;
+  }
+
+  function positionPeek(pop, anchor) {
+    const rect = anchor.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const margin = 10;
+    let left = rect.left + rect.width / 2 - popRect.width / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - popRect.width - 12));
+    // Place strictly above or below the citation link so we never cover its click target.
+    let top = rect.top - popRect.height - margin;
+    if (top < 12) {
+      top = rect.bottom + margin;
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function showPeekFor(anchor) {
+    const pop = $("#citation-peek-popover");
+    if (!pop || !anchor || !anchor.isConnected) return;
+    const title = anchor.dataset.docTitle || "参考资料";
+    const evidence = String(anchor.dataset.docEvidence || "").trim();
+    const location = anchor.dataset.docLocation || "本地来源";
+    const cartKind = anchor.dataset.docCartKind || "";
+    const cartId = anchor.dataset.docCartId || "";
+    const inCart = cartKind && cartId ? isInCompilationCart(cartKind, cartId) : false;
+    const quoteHtml = evidence
+      ? `<mark>${escapeHtml(evidence.length > 220 ? `${evidence.slice(0, 220)}…` : evidence)}</mark>`
+      : '<span class="muted">点击打开完整参考原文核对上下文。</span>';
+    const cartBtn = cartKind && cartId
+      ? `<button type="button" class="citation-peek-btn${inCart ? " active" : ""}" data-cart-toggle="1" data-cart-kind="${escapeHtml(cartKind)}" data-cart-id="${escapeHtml(cartId)}" data-cart-title="${escapeHtml(title)}">${inCart ? "✓ 已在汇编篮" : "＋加入汇编篮"}</button>`
+      : "";
+    activeAnchor = anchor;
+    pop.innerHTML = `
+      <div class="citation-peek-head">
+        <span class="citation-peek-title">${escapeHtml(title)}</span>
+        <span class="citation-peek-loc">${escapeHtml(location)}</span>
+      </div>
+      <div class="citation-peek-quote">${quoteHtml}</div>
+      <div class="citation-peek-actions">
+        <button type="button" class="citation-peek-btn" data-peek-open="1">定位完整原文 ↗</button>
+        ${cartBtn}
+      </div>`;
+    pop.hidden = false;
+    positionPeek(pop, anchor);
+  }
+
+  const panel = $("#answer-panel");
+  const pop = $("#citation-peek-popover");
+  if (panel && pop) {
+    panel.addEventListener("mouseover", (event) => {
+      const link = event.target.closest("a.answer-citation, a.answer-source-label");
+      if (!link) return;
+      clearTimeout(hideTimer);
+      if (activeAnchor === link && !pop.hidden) return;
+      clearTimeout(showTimer);
+      showTimer = setTimeout(() => showPeekFor(link), 140);
+    });
+    panel.addEventListener("mouseout", (event) => {
+      const link = event.target.closest("a.answer-citation, a.answer-source-label");
+      if (!link) return;
+      clearTimeout(showTimer);
+      hideTimer = setTimeout(hidePeek, 180);
+    });
+    panel.addEventListener("focusin", (event) => {
+      const link = event.target.closest("a.answer-citation, a.answer-source-label");
+      if (link) showPeekFor(link);
+    });
+    panel.addEventListener("focusout", (event) => {
+      const link = event.target.closest("a.answer-citation, a.answer-source-label");
+      if (link) hideTimer = setTimeout(hidePeek, 150);
+    });
+    panel.addEventListener("mousedown", (event) => {
+      if (event.target.closest("a.answer-citation, a.answer-source-label")) hidePeek();
+    });
+    pop.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    pop.addEventListener("mouseleave", () => { hideTimer = setTimeout(hidePeek, 150); });
+    pop.addEventListener("click", (event) => {
+      if (event.target.closest("[data-peek-open]")) {
+        event.preventDefault();
+        const target = activeAnchor;
+        hidePeek();
+        target?.click();
+      }
+    });
+    window.addEventListener("scroll", hidePeek, true);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !pop.hidden) hidePeek();
+    });
+  }
+})();
+
+/* ---- Hardware Profile & Performance Mode Controls ---- */
+function formatHardwareProfileSummary(profile = {}, modeOverride = null) {
+  const mode = modeOverride || profile.mode || "auto";
+  const modeMeta = {
+    auto: { icon: "⚡", short: "自动识别", name: "自动识别（推荐）" },
+    eco: { icon: "🍃", short: "办公静音", name: "办公静音省电" },
+    balanced: { icon: "⚖️", short: "均衡模式", name: "均衡模式" },
+    turbo: { icon: "🚀", short: "性能满血", name: "性能满血" },
+  }[mode] || { icon: "⚡", short: "自动识别", name: "自动识别" };
+
+  if (!profile || !profile.logical_cores) {
+    return { pillText: `${modeMeta.icon} ${modeMeta.short}`, detailText: `当前档位：${modeMeta.name}` };
+  }
+  const gpuActive = Boolean(profile.gpu_offload_supported && Number(profile.llm_n_gpu_layers) !== 0);
+  const archText = profile.is_hybrid
+    ? `${profile.performance_cores}大核+${profile.efficiency_cores}能效核`
+    : `${profile.physical_cores}物理核 / ${profile.logical_cores}线程`;
+  const accelText = gpuActive ? "GPU 显卡卸载已开启" : `推理 ${profile.llm_threads} 线程 · 纯本机运行`;
+  const shortDetail = gpuActive ? "GPU 加速" : `${profile.llm_threads}核调度`;
+  return {
+    pillText: `${modeMeta.icon} ${modeMeta.short} · ${shortDetail}`,
+    detailText: `本机硬件：${archText} · ${accelText}`,
+  };
+}
+
+function renderHardwareProfileUi(profile = {}, modeOverride = null) {
+  const mode = modeOverride || profile?.mode || "auto";
+  const { pillText, detailText } = formatHardwareProfileSummary(profile || {}, mode);
+  const pillLabel = $("#sidebar-perf-label");
+  if (pillLabel) pillLabel.textContent = pillText;
+  const pillBtn = $("#sidebar-perf-btn");
+  if (pillBtn) pillBtn.title = `${detailText}（点击切换性能档位）`;
+  const summaryEl = $("#hardware-profile-summary");
+  if (summaryEl) summaryEl.textContent = detailText;
+  document.querySelectorAll("[data-perf-mode]").forEach((btn) => {
+    const activeMode = btn.dataset.perfMode === mode;
+    btn.classList.toggle("active", activeMode);
+    btn.setAttribute("aria-checked", String(activeMode));
+  });
+}
+
+async function applyPerformanceMode(mode) {
+  try {
+    const result = await request("/api/settings/performance-mode", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    });
+    renderHardwareProfileUi(result.hardware_profile, result.performance_mode);
+    const names = { auto: "自动识别", eco: "办公静音省电", balanced: "均衡模式", turbo: "性能满血" };
+    showToast(`已切换为「${names[result.performance_mode] || result.performance_mode}」`, "新的硬件线程与加速策略将在下次推理时自动生效");
+  } catch (err) {
+    showToast("性能档位保存失败", err.message || "请确认本地服务正常运行");
+  }
+}
+
+(() => {
+  const sidebarBtn = $("#sidebar-perf-btn");
+  const quickMenu = $("#perf-quick-menu");
+  if (sidebarBtn && quickMenu) {
+    sidebarBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = quickMenu.hidden;
+      quickMenu.hidden = !willOpen;
+      sidebarBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    quickMenu.addEventListener("click", (event) => {
+      const opt = event.target.closest("[data-perf-mode]");
+      if (!opt) return;
+      event.stopPropagation();
+      quickMenu.hidden = true;
+      sidebarBtn.setAttribute("aria-expanded", "false");
+      void applyPerformanceMode(opt.dataset.perfMode);
+    });
+    document.addEventListener("click", (event) => {
+      if (!quickMenu.hidden && !event.target.closest(".perf-mode-quick-wrap")) {
+        quickMenu.hidden = true;
+        sidebarBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+  const settingsGroup = $("#performance-mode-group");
+  if (settingsGroup) {
+    settingsGroup.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-perf-mode]");
+      if (!btn) return;
+      void applyPerformanceMode(btn.dataset.perfMode);
+    });
+  }
+  syncCompilationCartDom();
+})();
+
+/* ---- Phase 2: Dual-Mode Intelligence, Silent Lite Model Bootstrap & MCP ---- */
+
+function phase2Store() {
+  if (!window.__pmPhase2) {
+    window.__pmPhase2 = {
+      presets: {},
+      mcpConfig: null,
+      dlTimer: null,
+      hasSavedKey: false,
+      maskedKey: "",
+    };
+  }
+  return window.__pmPhase2;
+}
+
+function renderProviderTrustUi(intelStatus = {}) {
+  const card = $("#local-trust-card");
+  const titleEl = $("#local-trust-title");
+  const badgeEl = $("#local-trust-badge");
+  const shieldEl = $("#local-trust-shield");
+  if (!card || !titleEl || !badgeEl) return;
+
+  const provider = String(intelStatus.ai_provider || "local");
+  const isLocalDaemon = provider === "ollama" || provider === "lmstudio";
+  const isExternalNetwork = provider !== "local" && !isLocalDaemon;
+  card.classList.toggle("is-remote", isExternalNetwork);
+
+  if (provider === "local") {
+    titleEl.textContent = "纯本机运行";
+    badgeEl.textContent = "0 外联";
+    if (shieldEl) shieldEl.title = "所有笔记、文档索引与模型推理均在本机运行，不上传云端";
+  } else if (isLocalDaemon) {
+    titleEl.textContent = provider === "lmstudio" ? "本机 LM Studio" : "本机 Ollama";
+    badgeEl.textContent = "0 外发";
+    if (shieldEl) shieldEl.title = `已连接本机推理服务（${intelStatus.remote_model_name || "本地模型"}），数据留在本机`;
+  } else {
+    titleEl.textContent = "增强模型连接";
+    badgeEl.textContent = "仅发片段";
+    if (shieldEl) shieldEl.title = `当前连接：${intelStatus.ai_provider_label || provider}（点击可一键切回纯本机私密模式）`;
+  }
+}
+
+function renderLiteDownloadState(dl) {
+  const settingsCard = $("#lite-model-download-card");
+  const sideBox = $("#sidebar-dl-box");
+  if (!dl) return;
+  const installed = Boolean(dl.installed);
+
+  // Full package users (installed === true) NEVER see any model download UI.
+  if (settingsCard) {
+    settingsCard.hidden = installed;
+    if (!installed) {
+      const total = Math.max(1, Number(dl.total_bytes || dl.expected_size || 1));
+      const done = Math.max(0, Number(dl.downloaded_bytes || 0));
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      const progress = $("#lite-dl-progress");
+      const pctLabel = $("#lite-dl-percent");
+      const desc = $("#lite-dl-desc");
+      const startBtn = $("#lite-dl-start-btn");
+      const cancelBtn = $("#lite-dl-cancel-btn");
+      const active = dl.state === "downloading" || dl.state === "verifying";
+
+      if (progress) {
+        progress.hidden = !active && done === 0;
+        progress.value = pct;
+      }
+      if (pctLabel) {
+        pctLabel.textContent = dl.state === "verifying" ? "正在校验完整性…"
+          : active || done > 0 ? `${pct}%（${(done / (1024 ** 3)).toFixed(2)} / ${(total / (1024 ** 3)).toFixed(2)} GB）`
+          : "约 2.3 GB";
+      }
+      if (desc) {
+        desc.textContent = dl.state === "failed" && dl.error
+          ? `下载暂停：${dl.error}（支持断点续传）`
+          : "当前轻量包已支持笔记记录、文档导入、图片识别、语义检索与原文直答。需要离线跨篇总结时，可一键在后台自动准备内置引擎。";
+      }
+      if (startBtn) {
+        startBtn.disabled = active;
+        startBtn.textContent = active ? "后台准备中…" : done > 0 ? "继续后台准备" : "后台准备离线引擎";
+      }
+      if (cancelBtn) {
+        cancelBtn.hidden = !dl.can_cancel;
+      }
+    }
+  }
+
+  if (sideBox) {
+    const activeOrPaused = !installed && (dl.state === "downloading" || dl.state === "verifying" || dl.state === "paused" || dl.state === "failed");
+    sideBox.hidden = !activeOrPaused;
+    if (activeOrPaused) {
+      const total = Math.max(1, Number(dl.total_bytes || dl.expected_size || 1));
+      const done = Math.max(0, Number(dl.downloaded_bytes || 0));
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      const textEl = $("#sidebar-dl-text");
+      const actBtn = $("#sidebar-dl-action");
+      const progEl = $("#sidebar-dl-progress");
+      if (progEl) progEl.value = pct;
+      if (textEl) {
+        textEl.textContent = dl.state === "verifying" ? "正在校验离线引擎…"
+          : dl.state === "downloading" ? `后台准备引擎 ${pct}%`
+          : `引擎准备已暂停 (${pct}%)`;
+      }
+      if (actBtn) {
+        actBtn.dataset.dlMode = dl.can_cancel ? "cancel" : "resume";
+        actBtn.textContent = dl.can_cancel ? "暂停" : "继续";
+      }
+    }
+  }
+
+  const p2 = phase2Store();
+  clearTimeout(p2.dlTimer);
+  if (!installed && (dl.state === "downloading" || dl.state === "verifying")) {
+    p2.dlTimer = setTimeout(() => { void pollLiteModelDownload(); }, 1200);
+  }
+}
+
+async function pollLiteModelDownload() {
+  try {
+    const dl = await request("/api/models/default-download");
+    renderLiteDownloadState(dl);
+    if (dl.installed) {
+      showToast("离线深度总结引擎已就绪", "现在可完全断网使用跨篇智能总结与资料汇编");
+      if ($("#settings-dialog")?.open) void refreshModelStatus();
+    }
+  } catch (_) { /* ignore transient poll failure */ }
+}
+
+async function startSilentLiteModelDownload() {
+  try {
+    const dl = await request("/api/models/default-download", { method: "POST", body: "{}" });
+    renderLiteDownloadState(dl);
+  } catch (err) {
+    showToast("未能启动后台引擎准备", err.message || "可在设置 → 智能中重试");
+  }
+}
+
+function renderVendorModelPills(provider) {
+  const p2 = phase2Store();
+  const preset = p2.presets[provider] || {};
+  const models = Array.isArray(preset.models) ? preset.models : [];
+  const pillsEl = $("#vendor-model-pills");
+  const datalistEl = $("#provider-model-datalist");
+  const currentModel = ($("#remote-model-name")?.value || "").trim();
+
+  if (datalistEl) {
+    datalistEl.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+  }
+  if (pillsEl) {
+    if (!models.length) {
+      pillsEl.hidden = true;
+      pillsEl.innerHTML = "";
+    } else {
+      pillsEl.hidden = false;
+      pillsEl.innerHTML = models.map((m) =>
+        `<button type="button" class="model-pill-btn${currentModel === m ? " active" : ""}" data-vendor-model="${escapeHtml(m)}">${escapeHtml(m)}</button>`
+      ).join("");
+    }
+  }
+}
+
+function syncEngineModeTabs(mode) {
+  const isLocal = mode === "local";
+  document.querySelectorAll("#intel-engine-mode-seg [data-engine-mode]").forEach((btn) => {
+    const active = btn.dataset.engineMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const subEl = $("#intel-source-sub");
+  if (subEl) {
+    subEl.textContent = isLocal
+      ? "全部数据与模型推理留在本机，不发起外部联网"
+      : "原文检索与核对留在本机，仅将命中片段发往所选服务生成总结";
+  }
+  const localBento = $("#local-engine-bento");
+  const remotePanel = $("#remote-provider-panel");
+  if (localBento) localBento.hidden = !isLocal;
+  if (remotePanel) remotePanel.hidden = isLocal;
+}
+
+function syncProviderPanelVisibility(provider, { fromUserSwitch = false } = {}) {
+  const p2 = phase2Store();
+  const isLocal = provider === "local";
+  syncEngineModeTabs(isLocal ? "local" : "remote");
+
+  if (!isLocal) {
+    const select = $("#ai-provider-select");
+    if (select && select.value !== provider) select.value = provider;
+    const preset = p2.presets[provider] || {};
+    const probeBtn = $("#probe-ollama-btn");
+    const chipsEl = $("#ollama-model-chips");
+    const keyInput = $("#remote-api-key");
+    const keyLabel = $("#remote-api-key-label");
+    const urlRow = $("#remote-url-row");
+    const urlInput = $("#remote-base-url");
+    const modelInput = $("#remote-model-name");
+
+    if (probeBtn) probeBtn.hidden = provider !== "ollama";
+    if (chipsEl && provider !== "ollama") chipsEl.hidden = true;
+
+    const keylessLocal = provider === "ollama" || provider === "lmstudio";
+    if (keyInput) {
+      keyInput.hidden = keylessLocal;
+      keyInput.disabled = keylessLocal;
+    }
+    if (keyLabel) {
+      keyLabel.textContent = keylessLocal ? "认证方式" : "访问密钥";
+    }
+    let keylessBadge = $("#keyless-local-note");
+    if (keylessLocal && !keylessBadge && $("#remote-key-field")) {
+      keylessBadge = document.createElement("span");
+      keylessBadge.id = "keyless-local-note";
+      keylessBadge.className = "pref-sub";
+      keylessBadge.style.flex = "1";
+      $("#remote-key-field").insertBefore(keylessBadge, $("#test-provider-btn"));
+    }
+    if (keylessBadge) {
+      keylessBadge.hidden = !keylessLocal;
+      keylessBadge.textContent = "本机回环连接无需密钥";
+    }
+
+    const needsManualUrl = provider === "intranet" || provider === "custom";
+    const urlLabel = $("#remote-url-label");
+    if (urlRow && (fromUserSwitch || needsManualUrl)) {
+      urlRow.hidden = !needsManualUrl;
+      if (urlLabel) urlLabel.hidden = !needsManualUrl;
+    }
+
+    if (fromUserSwitch) {
+      if (urlInput && preset.base_url !== undefined) urlInput.value = preset.base_url || "";
+      if (modelInput && preset.default_model !== undefined) modelInput.value = preset.default_model || "";
+    } else {
+      if (urlInput && (!urlInput.value.trim() || Object.values(p2.presets).some((p) => p.base_url && p.base_url === urlInput.value.trim()))) {
+        urlInput.value = preset.base_url || "";
+      }
+      if (modelInput && (!modelInput.value.trim() || Object.values(p2.presets).some((p) => p.default_model && p.default_model === modelInput.value.trim()))) {
+        modelInput.value = preset.default_model || "";
+      }
+    }
+
+    renderVendorModelPills(provider);
+    if (provider === "ollama") {
+      void probeLocalOllamaModels();
+    }
+  }
+}
+
+function populateDualModeSettingsUi(settings = {}) {
+  const p2 = phase2Store();
+  p2.presets = settings.provider_presets || p2.presets;
+  p2.mcpConfig = settings.mcp_config || p2.mcpConfig;
+  p2.hasSavedKey = Boolean(settings.has_remote_api_key);
+  p2.maskedKey = String(settings.masked_remote_api_key || "");
+  p2.savedProvider = String(settings.ai_provider || "local");
+
+  const provider = p2.savedProvider;
+  const select = $("#ai-provider-select");
+  if (select && provider !== "local") select.value = provider;
+  const urlInput = $("#remote-base-url");
+  if (urlInput && settings.remote_base_url) urlInput.value = settings.remote_base_url;
+  const modelInput = $("#remote-model-name");
+  if (modelInput && settings.remote_model_name) modelInput.value = settings.remote_model_name;
+  const keyInput = $("#remote-api-key");
+  if (keyInput) {
+    keyInput.value = "";
+    keyInput.placeholder = p2.hasSavedKey ? `已保存密钥（${p2.maskedKey}），留空保持不变` : "sk-...";
+  }
+  const statusEl = $("#provider-save-status");
+  if (statusEl) statusEl.textContent = "";
+
+  syncProviderPanelVisibility(provider);
+  if (settings.default_model_download) {
+    renderLiteDownloadState(settings.default_model_download);
+  }
+  renderProviderTrustUi({
+    ai_provider: provider,
+    ai_provider_label: p2.presets[provider]?.label || provider,
+    remote_model_name: settings.remote_model_name || "",
+  });
+}
+
+async function probeLocalOllamaModels() {
+  const chipsEl = $("#ollama-model-chips");
+  if (!chipsEl) return;
+  const baseUrl = $("#remote-base-url")?.value.trim() || "http://127.0.0.1:11434";
+  chipsEl.hidden = false;
+  chipsEl.innerHTML = '<span class="muted">正在扫描本机 Ollama 模型…</span>';
+  try {
+    const res = await request(`/api/intelligence/ollama-models?base_url=${encodeURIComponent(baseUrl)}`);
+    const models = res.models || [];
+    if (!models.length) {
+      chipsEl.innerHTML = '<span class="muted">未检测到运行中的 Ollama 模型，可手动填写模型名。</span>';
+      return;
+    }
+    chipsEl.innerHTML = models.map((m) =>
+      `<button type="button" class="ollama-chip-btn" data-ollama-pick="${escapeHtml(m.name)}">${escapeHtml(m.name)}${m.size_gb ? ` (${m.size_gb}G)` : ""}</button>`
+    ).join("");
+    if (!$("#remote-model-name")?.value.trim()) {
+      $("#remote-model-name").value = models[0].name;
+    }
+  } catch (_) {
+    chipsEl.innerHTML = '<span class="muted">未检测到本机 Ollama 服务。</span>';
+  }
+}
+
+(() => {
+  const modeSeg = $("#intel-engine-mode-seg");
+  if (modeSeg) {
+    modeSeg.addEventListener("click", async (event) => {
+      const btn = event.target.closest("[data-engine-mode]");
+      if (!btn) return;
+      const mode = btn.dataset.engineMode;
+      if (mode === "local") {
+        syncProviderPanelVisibility("local");
+        const p2 = phase2Store();
+        if (p2.savedProvider && p2.savedProvider !== "local") {
+          try {
+            const res = await request("/api/settings/ai-provider", {
+              method: "POST",
+              body: JSON.stringify({ provider: "local" }),
+            });
+            p2.savedProvider = "local";
+            renderProviderTrustUi(res.status || { ai_provider: "local" });
+            void refreshModelStatus();
+            showToast("已切回本机私密模式", "所有检索与推理均留在本机离线运行");
+          } catch (err) {
+            showToast("模式切换失败", err.message || "请重试");
+          }
+        }
+      } else {
+        const currentVendor = $("#ai-provider-select")?.value || "deepseek";
+        syncProviderPanelVisibility(currentVendor, { fromUserSwitch: !$("#remote-model-name")?.value.trim() });
+      }
+    });
+  }
+
+  $("#toggle-gguf-drawer-btn")?.addEventListener("click", () => {
+    const panel = $("#local-gguf-panel");
+    if (panel) panel.hidden = !panel.hidden;
+  });
+
+  $("#toggle-custom-url-btn")?.addEventListener("click", () => {
+    const row = $("#remote-url-row");
+    const lbl = $("#remote-url-label");
+    if (row) {
+      const nextHidden = !row.hidden;
+      row.hidden = nextHidden;
+      if (lbl) lbl.hidden = nextHidden;
+    }
+  });
+
+  const providerSelect = $("#ai-provider-select");
+  if (providerSelect) {
+    providerSelect.addEventListener("change", () => {
+      syncProviderPanelVisibility(providerSelect.value, { fromUserSwitch: true });
+    });
+  }
+
+  $("#vendor-model-pills")?.addEventListener("click", (event) => {
+    const pill = event.target.closest("[data-vendor-model]");
+    if (!pill) return;
+    const input = $("#remote-model-name");
+    if (input) input.value = pill.dataset.vendorModel;
+    document.querySelectorAll("#vendor-model-pills .model-pill-btn").forEach((b) => {
+      b.classList.toggle("active", b === pill);
+    });
+  });
+
+  $("#remote-model-name")?.addEventListener("input", () => {
+    const val = ($("#remote-model-name")?.value || "").trim();
+    document.querySelectorAll("#vendor-model-pills .model-pill-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.vendorModel === val);
+    });
+  });
+
+  $("#probe-ollama-btn")?.addEventListener("click", () => { void probeLocalOllamaModels(); });
+  $("#ollama-model-chips")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-ollama-pick]");
+    if (!chip) return;
+    const input = $("#remote-model-name");
+    if (input) input.value = chip.dataset.ollamaPick;
+  });
+
+  $("#test-provider-btn")?.addEventListener("click", async () => {
+    const statusEl = $("#provider-save-status");
+    const btn = $("#test-provider-btn");
+    const typedKey = $("#remote-api-key")?.value || "";
+    const payload = {
+      provider: $("#ai-provider-select")?.value || "custom",
+      base_url: $("#remote-base-url")?.value.trim() || "",
+      model_name: $("#remote-model-name")?.value.trim() || "",
+      ...(typedKey ? { api_key: typedKey } : {}),
+    };
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = "正在验证模型连接…";
+    try {
+      const res = await request("/api/settings/ai-provider/test", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (statusEl) statusEl.textContent = `✓ 连接成功（模型：${res.model}，响应：${res.reply || "OK"}）`;
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `✕ 连接未通过：${err.message}`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $("#save-provider-btn")?.addEventListener("click", async () => {
+    const statusEl = $("#provider-save-status");
+    const btn = $("#save-provider-btn");
+    const typedKey = $("#remote-api-key")?.value || "";
+    const payload = {
+      provider: $("#ai-provider-select")?.value || "custom",
+      base_url: $("#remote-base-url")?.value.trim() || "",
+      model_name: $("#remote-model-name")?.value.trim() || "",
+      ...(typedKey ? { api_key: typedKey } : {}),
+    };
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = "正在保存配置…";
+    try {
+      const res = await request("/api/settings/ai-provider", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      const p2 = phase2Store();
+      p2.savedProvider = res.ai_provider;
+      p2.hasSavedKey = Boolean(res.has_remote_api_key);
+      p2.maskedKey = String(res.masked_remote_api_key || "");
+      if ($("#remote-api-key")) {
+        $("#remote-api-key").value = "";
+        $("#remote-api-key").placeholder = p2.hasSavedKey ? `已保存密钥（${p2.maskedKey}），留空保持不变` : "sk-...";
+      }
+      if (statusEl) statusEl.textContent = "✓ 已启用增强大模型模式，随时可切回本机私密模式";
+      renderProviderTrustUi(res.status || { ai_provider: res.ai_provider, remote_model_name: res.remote_model_name });
+      void refreshModelStatus();
+      showToast("已切换至增强大模型模式", `当前模型：${res.remote_model_name}`);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `✕ 保存失败：${err.message}`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // Quick click on blue remote shield switches back to 100% local private mode
+  $("#local-trust-shield")?.addEventListener("click", async () => {
+    if (!$("#local-trust-card")?.classList.contains("is-remote")) return;
+    try {
+      const res = await request("/api/settings/ai-provider", {
+        method: "POST",
+        body: JSON.stringify({ provider: "local" }),
+      });
+      renderProviderTrustUi(res.status || { ai_provider: "local" });
+      showToast("已一键切回纯本机私密模式", "0 网络外联保护已恢复");
+    } catch (_) { /* ignore */ }
+  });
+
+  $("#lite-dl-start-btn")?.addEventListener("click", () => { void startSilentLiteModelDownload(); });
+  $("#lite-dl-cancel-btn")?.addEventListener("click", async () => {
+    try {
+      const dl = await request("/api/models/default-download/cancel", { method: "POST", body: "{}" });
+      renderLiteDownloadState(dl);
+    } catch (_) {}
+  });
+  $("#sidebar-dl-action")?.addEventListener("click", async (event) => {
+    const mode = event.currentTarget.dataset.dlMode;
+    if (mode === "cancel") {
+      const dl = await request("/api/models/default-download/cancel", { method: "POST", body: "{}" });
+      renderLiteDownloadState(dl);
+    } else {
+      void startSilentLiteModelDownload();
+    }
+  });
+
+  $("#copy-mcp-config-btn")?.addEventListener("click", async () => {
+    const p2 = phase2Store();
+    const snippet = JSON.stringify(p2.mcpConfig || { mcpServers: { "pocket-memory": { command: "PocketMemory.exe", args: ["--mcp"] } } }, null, 2);
+    const statusEl = $("#mcp-copy-status");
+    try {
+      await navigator.clipboard.writeText(snippet);
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = " · ✓ 已复制";
+      }
+      showToast("MCP 连接配置已复制", "粘贴至外部 AI 助手的 MCP 设置即可检索本机知识库");
+    } catch (_) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = snippet;
+      }
+    }
+  });
+})();

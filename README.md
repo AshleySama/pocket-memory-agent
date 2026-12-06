@@ -2,7 +2,7 @@
 
 Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记和文件放在一起，直接向资料提问，点开引用核对原文，也可以选取几份资料整理成文稿。
 
-当前版本为 **1.1.0**。[查看产品介绍](https://ashleysama.github.io/pocket-memory-agent/)
+当前版本为 **1.1.1**。[查看产品介绍](https://ashleysama.github.io/pocket-memory-agent/) · [版本记录](CHANGELOG.md)
 
 ![Pocket Memory 笔记工作台，左侧是分类，中间是笔记列表，右侧是多页签编辑区](site/static/img/workbench-20261116.png)
 
@@ -21,9 +21,9 @@ Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记
 
 ## 在 Windows 上使用
 
-想直接使用，可以从[产品页下载完整离线包](https://ashleysama.github.io/pocket-memory-agent/#download)。完整包内置本地 4B 模型，解压到新的可写文件夹后，双击 `PocketMemory.exe` 即可启动。
+完整包内置本地 4B 模型。轻量包保留检索和 OCR，可在设置中按需下载 4B 模型。任选一包，解压到新的可写文件夹后，双击 `PocketMemory.exe` 即可启动。[下载完整包](https://download-files-1312623621.cos.ap-beijing.myqcloud.com/PocketMemory-latest.zip) · [下载 1.1.1 轻量包](https://download-files-1312623621.cos.ap-beijing.myqcloud.com/PocketMemory-1.1.1-Lite.zip)
 
-默认模型是 Qwen3-4B-Instruct-2507 Q4_K_M，资料检索和模型推理都在本机运行。办公笔记本上的首问时间会随硬件、资料长度和模型加载状态变化。涉及金额、期限或例外条件时，可点开引用逐项核对。
+默认使用本机 Qwen3-4B-Instruct-2507 Q4_K_M，资料检索和模型推理都在本机运行。在设置中也可选择外部模型服务。办公笔记本上的首问时间会随硬件、资料长度和模型加载状态变化。涉及金额、期限或例外条件时，可点开引用逐项核对。
 
 ## 从源码运行
 

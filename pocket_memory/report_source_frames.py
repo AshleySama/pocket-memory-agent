@@ -57,8 +57,8 @@ def _role_label(text):
 
 
 def _stream(unit):
-    # Continue roles across PDF pages, never across unrelated documents or notes.
-    if unit.get('kind') == 'document':
+    # Continue roles across PDF pages, never across independent worksheets, Word sections, or notes.
+    if unit.get('kind') == 'document' and not str(unit.get('tab', '')).startswith(('工作表：', '章节：')):
         return 'document', unit.get('source_id')
     return 'unit', unit['unit_id']
 

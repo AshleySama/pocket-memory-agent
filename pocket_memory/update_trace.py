@@ -1,5 +1,6 @@
 """Local stage receipts, not claims about why an external file disappeared."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import logging
@@ -11,12 +12,23 @@ STAGES = frozenset({'download', 'extract', 'preflight', 'executor_stage', 'worke
                     'apply', 'health_check', 'desktop_check', 'commit', 'rollback'})
 
 
+_hash_io = ContextVar('update_hash_io', default=None)
+
+
+def file_hashed(byte_count):
+    """Count completed file digests within this stage; no extra filesystem access."""
+    counts = _hash_io.get()
+    if counts is not None:
+        counts['hashed_files'] += 1
+        counts['hashed_bytes'] += byte_count
+
+
 def record(work, actor, stage, state, **details):
     if actor not in {'host', 'worker'} or stage not in STAGES or state not in {'started', 'completed', 'failed'}:
         raise ValueError('Unknown update trace event')
     value = dict(time_utc=datetime.now(timezone.utc).isoformat(), stage=stage, state=state)
     # No paths, user content, tokens, or arbitrary exception strings.
-    for key in ('failure_code', 'elapsed_ms'):
+    for key in ('failure_code', 'elapsed_ms', 'hashed_files', 'hashed_bytes'):
         if key in details:
             value[key] = details[key]
     try:
@@ -34,12 +46,16 @@ def record(work, actor, stage, state, **details):
 def stage(work, actor, name):
     record(work, actor, name, 'started')
     started = time.monotonic()
+    counts = {'hashed_files': 0, 'hashed_bytes': 0}
+    token = _hash_io.set(counts)
     try:
         yield
     except Exception as exc:
         from .update_failure import from_exception
         record(work, actor, name, 'failed', failure_code=from_exception(exc, 'verify')['code'],
-               elapsed_ms=round((time.monotonic() - started) * 1000))
+               elapsed_ms=round((time.monotonic() - started) * 1000), **counts)
         raise
     else:
-        record(work, actor, name, 'completed', elapsed_ms=round((time.monotonic() - started) * 1000))
+        record(work, actor, name, 'completed', elapsed_ms=round((time.monotonic() - started) * 1000), **counts)
+    finally:
+        _hash_io.reset(token)

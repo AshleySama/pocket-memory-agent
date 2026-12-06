@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """A simple lookup can quote a whole short, uniquely named plain-text note."""
 import re
+import sqlite3
 import unicodedata
 
 from .labeled_passages import direct
+from .numbered_register import MAX_CHARS, MAX_NOTES, document_passages
 
 _AMENDMENT = re.compile(r'另有规定|另行规定|补充规定|另须|还须|另需|例外|除外|除非|修订|更正|废止|取代|替代原|以.{0,12}为准|新增要求|调整为|改为|更改为|单独规定')
 
@@ -15,7 +17,7 @@ def norm(text):
 
 def whole_title(question, candidate):
     query = norm(question).rstrip('?。')
-    query = re.sub(r'^(?:请问|请介绍一下|请说明一下|请介绍|请说明|介绍一下|说明一下)', '', query)
+    query = re.sub(r'^(?:请问|请?(?:介绍|说明|概括)(?:一下)?)', '', query)
     query = re.sub(r'(?:是什么呢|是什么|包括哪些|有哪些)$', '', query)
     if not 4 <= len(query) <= 48:
         return None
@@ -50,14 +52,26 @@ def whole_title(question, candidate):
     # A separately saved amendment may be carried in prose under another
     # name. Leave multi-source decisions to the ordinary evidence pipeline.
     definition = re.compile(re.escape(subject)+r'(?:的|:)?'+re.escape(facet)+r'(?:是|为|包括|如下|:)')
-    for node in candidate.nodes:
-        meta = node.metadata
-        if meta.get('source_type') == 'note' and meta.get('source_id') == note['id']:
-            continue
-        content = norm(node.text)
-        if ((subject in content or facet in content) and _AMENDMENT.search(content)
-                or definition.search(content)):
+    def competing_rule(text):
+        content = norm(text)
+        return ((subject in content or facet in content) and _AMENDMENT.search(content)
+                or definition.search(content))
+    if len(candidate.notes) > MAX_NOTES:
+        return None
+    remaining = MAX_CHARS
+    for i, other in candidate.notes.items():
+        original = other['content']
+        ocr = candidate.bridge.ocr.get(i, '')
+        remaining -= len(original) + len(ocr)
+        if remaining < 0 or (other is not note and (competing_rule(original) or competing_rule(ocr))):
             return None
+    try:
+        chunks = (document_passages(candidate.context.store.db_path, candidate.documents, remaining,
+                                    require_complete=True) if candidate.documents else ())
+    except (OSError, sqlite3.Error):
+        return None
+    if chunks is None or any(competing_rule(text) for _, text in chunks):
+        return None
     body = note.get('content') or ''
     if not 24 <= len(body) <= 480 or subject not in norm(body):
         return None

@@ -18,7 +18,7 @@ from . import report_adaptive as a
 from .report_digest import atomic_json
 
 PROTOCOL = 'source_compiled_v1'
-STRUCTURE_PROTOCOL = 'source-blocks-220-tables-v1'
+STRUCTURE_PROTOCOL = 'source-blocks-220-tables-v2'
 LEGACY_ORGANIZATION_PROTOCOL = 'directory-preview-organization-v1'
 ORGANIZATION_PROTOCOL = 'directory-preview-organization-v2'
 CHAT_PROTOCOL = 'report-completion-gguf-template-v1'
@@ -215,7 +215,8 @@ def _cells(line):
     return [cell.strip().replace('\\|','|') for cell in re.split(r'(?<!\\)\|',line)]
 
 
-def compile_chapters(outline,facts,blocks,units,focus):
+def compile_chapters(outline,facts,blocks,units,focus,derived_notes=None):
+    from .report_cross_source import parse_kv_table_parts
     by_fact={f['id']:f for f in facts};by_block={b['id']:b for b in blocks};by_unit={u['unit_id']:u for u in units}
     source_lengths={}
     for u in units:
@@ -229,14 +230,32 @@ def compile_chapters(outline,facts,blocks,units,focus):
         if training:
             out['guidance'].append(dict(kind='editorial',text='编写建议：选取本章一项业务任务，写下输入资料、预期输出和需人工确认的事项；再打开引用核对。此练习不是原文事实或已验证成果。'))
         previous=None
+        emitted_defs=set()
         for fid in chapter['fact_ids']:
             f=by_fact[fid];u=by_unit[f['unit_id']];pieces=[by_block[s] for s in f['source_ids']]
             tail=pieces[-1];label=' / '.join(x for x in (u['title'],u['tab'],u['field']) if x)
             is_ocr='ocr' in u['field'].lower()
             if tail.get('kind')=='table_row' and not is_ocr:
+                for def_b in (b for b in pieces if b.get('kind')=='table_definition'):
+                    if def_b['id'] not in emitted_defs:
+                        emitted_defs.add(def_b['id'])
+                        def_para=dict(text=def_b['text'],refs=f['refs'][:1],fact_ids=[fid],origin='原文整理',
+                                      placement='main',unit_id=u['unit_id'],source_label=label,
+                                      source_ids=[def_b['id']],source_start=def_b['start'],source_end=def_b['end'],
+                                      label='表格口径说明')
+                        out['paragraphs'].append(def_para)
+                        out['content_order'].append(dict(kind='paragraph',index=len(out['paragraphs'])-1))
+                        previous=None
                 header=next((b for b in pieces if b.get('kind')=='table_header'),None)
-                columns=([v.strip() for v in header['text'].splitlines()[0].split('\t')] if header.get('table_delimiter')=='\t' else _cells(header['text'].splitlines()[0])) if header else []
-                cells=[v.strip() for v in tail['text'].split('\t')] if tail.get('table_delimiter')=='\t' else _cells(tail['text'])
+                delim=(tail.get('table_delimiter') or (header.get('table_delimiter') if header else None) or '|')
+                if delim=='kv' and header:
+                    _sheet,columns,cells=parse_kv_table_parts(header['text'],tail['text'])
+                elif delim=='\t' and header:
+                    columns=[v.strip() for v in header['text'].splitlines()[0].split('\t')]
+                    cells=[v.strip() for v in tail['text'].split('\t')]
+                else:
+                    columns=_cells(header['text'].splitlines()[0]) if header else []
+                    cells=_cells(tail['text'])
                 if columns and len(columns)==len(cells):
                     if previous and previous[0]=='table' and previous[1]==header['id']:
                         table=out['tables'][-1]
@@ -266,6 +285,17 @@ def compile_chapters(outline,facts,blocks,units,focus):
                 label='OCR补充来源' if is_ocr else '原文清单' if listed else '原文整理')
             out['paragraphs'].append(paragraph);out['content_order'].append(dict(kind='paragraph',index=len(out['paragraphs'])-1))
             previous=('paragraph',u['unit_id']) if single else None
+        for dnote in (derived_notes or {}).get(chapter['id'], []):
+            first_fid = dnote['fact_ids'][0]
+            ref_u = by_unit[by_fact[first_fid]['unit_id']]
+            ref_label = ' / '.join(x for x in (ref_u['title'], ref_u['tab'], ref_u['field']) if x)
+            out['paragraphs'].append(dict(
+                text=dnote['text'], refs=dnote['refs'], fact_ids=dnote['fact_ids'],
+                origin='跨源核算', placement='main', unit_id=ref_u['unit_id'],
+                source_label=ref_label, source_ids=[], source_start=None, source_end=None,
+                label='跨源核算',
+            ))
+            out['content_order'].append(dict(kind='paragraph', index=len(out['paragraphs']) - 1))
         result.append(out)
     return result
 

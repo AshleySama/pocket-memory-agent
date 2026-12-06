@@ -140,10 +140,23 @@ class DocumentExtractor:
         try:
             for sheet in workbook.worksheets:
                 displayed_sheet = displayed_workbook[sheet.title]
+                raw_grid: dict[tuple[int, int], object] = {}
+                for r_idx, row in enumerate(sheet.iter_rows(values_only=True), 1):
+                    disp_row = [cell.value for cell in displayed_sheet[r_idx]]
+                    for c_idx, val in enumerate(row, 1):
+                        d_val = disp_row[c_idx - 1] if c_idx - 1 < len(disp_row) else None
+                        raw_grid[(r_idx, c_idx)] = d_val if (isinstance(val, str) and val.strip().startswith("=") and d_val not in (None, "")) else val
                 rows = []
                 for row_number, row in enumerate(sheet.iter_rows(values_only=True), 1):
                     displayed = [cell.value for cell in displayed_sheet[row_number]]
-                    values = [cls._cell_text(value, displayed[index] if index < len(displayed) else None) for index, value in enumerate(row)]
+                    values = [
+                        cls._cell_text(
+                            value,
+                            displayed[index] if index < len(displayed) else None,
+                            grid=raw_grid,
+                        )
+                        for index, value in enumerate(row)
+                    ]
                     if any(values):
                         rows.append((row_number, values))
                 if not rows:
@@ -180,15 +193,109 @@ class DocumentExtractor:
             raise ValueError("Excel 文件没有可提取的单元格内容")
         return chunks
 
-    @staticmethod
-    def _cell_text(value, displayed_value=None) -> str:
+    @classmethod
+    def _eval_simple_xlsx_formula(cls, expr: str, grid: dict[tuple[int, int], object], depth: int = 0) -> float | int | None:
+        if depth > 6 or not expr.startswith("="):
+            return None
+        body = expr[1:].strip()
+        if not body:
+            return None
+
+        def col_to_idx(letters: str) -> int:
+            out = 0
+            for ch in letters.upper():
+                out = out * 26 + (ord(ch) - ord("A") + 1)
+            return out
+
+        def cell_num(col_s: str, row_s: str) -> float | None:
+            raw = grid.get((int(row_s), col_to_idx(col_s)))
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                return float(raw)
+            if isinstance(raw, str):
+                s = raw.strip()
+                if s.startswith("="):
+                    val = cls._eval_simple_xlsx_formula(s, grid, depth + 1)
+                    return float(val) if val is not None else None
+                try:
+                    return float(s)
+                except ValueError:
+                    return None
+            return None
+
+        m_fn = re.fullmatch(r"(SUM|AVERAGE|MIN|MAX)\(\s*([A-Za-z]{1,3})(\d+)\s*:\s*([A-Za-z]{1,3})(\d+)\s*\)", body, re.I)
+        if m_fn:
+            fn, c1, r1, c2, r2 = m_fn.group(1).upper(), m_fn.group(2), int(m_fn.group(3)), m_fn.group(4), int(m_fn.group(5))
+            ci1, ci2 = sorted((col_to_idx(c1), col_to_idx(c2)))
+            ri1, ri2 = sorted((r1, r2))
+            if (ci2 - ci1 + 1) * (ri2 - ri1 + 1) > 500:
+                return None
+            nums = []
+            for rr in range(ri1, ri2 + 1):
+                for cc in range(ci1, ci2 + 1):
+                    v = cell_num(cls._column_label(cc), str(rr))
+                    if v is not None:
+                        nums.append(v)
+            if not nums:
+                return None
+            res = (
+                sum(nums) if fn == "SUM"
+                else sum(nums) / len(nums) if fn == "AVERAGE"
+                else min(nums) if fn == "MIN"
+                else max(nums)
+            )
+            return int(res) if float(res).is_integer() else round(res, 4)
+
+        # Safe arithmetic over cell refs & numeric literals (+, -, *, /, parentheses)
+        failed = False
+
+        def repl_ref(m: re.Match) -> str:
+            nonlocal failed
+            v = cell_num(m.group(1), m.group(2))
+            if v is None:
+                failed = True
+                return "0"
+            return repr(v)
+
+        substituted = re.sub(r"\$?([A-Za-z]{1,3})\$?(\d+)", repl_ref, body)
+        if failed or not re.fullmatch(r"[0-9.+\-*/() \t]+", substituted):
+            return None
+        try:
+            import ast
+            import operator
+
+            ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+            def eval_node(node) -> float:
+                if isinstance(node, ast.Expression):
+                    return eval_node(node.body)
+                if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                    return float(node.value)
+                if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+                    v = eval_node(node.operand)
+                    return v if isinstance(node.op, ast.UAdd) else -v
+                if isinstance(node, ast.BinOp) and type(node.op) in ops:
+                    return ops[type(node.op)](eval_node(node.left), eval_node(node.right))
+                raise ValueError("unsupported")
+
+            val = eval_node(ast.parse(substituted, mode="eval"))
+            return int(val) if float(val).is_integer() else round(val, 4)
+        except Exception:
+            return None
+
+    @classmethod
+    def _cell_text(cls, value, displayed_value=None, grid: dict[tuple[int, int], object] | None = None) -> str:
         if value is None:
             return ""
         text = str(value).strip().replace("\n", " ")
-        if text.startswith("=") and displayed_value not in (None, ""):
-            displayed = str(displayed_value).strip().replace("\n", " ")
-            if displayed and displayed != text:
-                return f"{displayed}（公式：{text}）"
+        if text.startswith("="):
+            if displayed_value not in (None, ""):
+                displayed = str(displayed_value).strip().replace("\n", " ")
+                if displayed and displayed != text:
+                    return f"{displayed}（公式：{text}）"
+            if grid is not None:
+                computed = cls._eval_simple_xlsx_formula(text, grid)
+                if computed is not None:
+                    return f"{computed}（公式：{text}）"
         return text
 
     @staticmethod

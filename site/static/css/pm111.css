@@ -1,0 +1,547 @@
+/* Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0 */
+/* Nordic Mint 1920x1200 exact single-page alignment, clean editorial hierarchy,
+   and prominent primary download channel refinements. */
+
+/* 1. 精确对齐 80px 粘性顶栏，消除跨屏露边 */
+html {
+  scroll-padding-top: 80px;
+}
+
+/* 2. 北欧薄荷浅绿 (#e5f3e9 / #e3f5ea) 与清透薄荷白 (#f7fcf9) 严格交替 */
+.demo-section,
+.workspace-section,
+.reports-section,
+.download-section,
+footer {
+  background: #f7fcf9;
+}
+
+.evidence-section,
+.continuity-section,
+.faq-section {
+  background: #e5f3e9;
+}
+
+.graph-section {
+  background: #e3f5ea;
+}
+
+.header-inner {
+  width: min(1680px, calc(100% - 96px));
+}
+
+.topbar .brand img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.nav {
+  gap: 24px;
+}
+
+.nav-github {
+  margin-left: 6px;
+}
+
+/* 悬停放大标签移至左下角，避免遮挡界面右下角按钮 */
+.image-label--left {
+  left: 16px;
+  right: auto;
+}
+
+/* 3. 首屏比例与呼吸感留白：放大右侧工作台截图，收紧上下空白并保持紧凑双栏 */
+.hero > .hero-layout,
+.hero > .hero-baseline {
+  width: min(1680px, calc(100% - 96px));
+}
+
+.hero-copy {
+  width: auto;
+  max-width: 490px;
+  padding-top: 20px;
+  padding-bottom: 20px;
+}
+
+.hero-copy h1 {
+  font-size: clamp(44px, 3vw, 56px);
+  line-height: 1.24;
+}
+
+.hero-intro {
+  margin-top: 22px;
+  font-size: 18.5px;
+  line-height: 1.85;
+}
+
+.hero .actions {
+  margin-top: 32px;
+  gap: 24px;
+}
+
+.hero-package {
+  margin-top: 24px;
+}
+
+.hero-visual {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 4. 第 2 屏实机演示：进一步放大 16:9 播放器减少上下空旷感 */
+.demo-layout {
+  width: min(1600px, calc(100% - 96px));
+  max-width: 1600px;
+  grid-template-columns: minmax(250px, 290px) minmax(0, 1fr);
+  gap: 64px;
+  align-items: center;
+}
+
+.video-frame:not(:fullscreen) {
+  width: 100%;
+  max-width: 1180px;
+  border-radius: 10px;
+  border-color: #cadfd4;
+}
+
+.video-frame video {
+  aspect-ratio: 16 / 9;
+  max-height: 664px;
+  background: #e5f3e9;
+}
+
+.player-launch {
+  aspect-ratio: 16 / 9;
+  max-height: 664px;
+  background: rgba(24, 48, 41, 0.2);
+}
+
+/* 5. 第 3 屏智能问答：放大左侧实机图，收紧上下留白 */
+#rag > .wrap {
+  width: min(1620px, calc(100% - 96px));
+}
+
+#rag .evidence-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(320px, 380px);
+  gap: 64px;
+  align-items: center;
+}
+
+#rag .evidence-copy {
+  display: block;
+  max-width: 390px;
+}
+
+#rag .rag-scene-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px;
+  margin-bottom: 16px;
+}
+
+#rag .rag-scene-tabs button {
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #5b766b;
+  font-size: 15px;
+  font-weight: 550;
+  transition: color 0.2s, border-color 0.25s;
+}
+
+#rag .rag-scene-tabs button:hover {
+  color: var(--ink);
+}
+
+#rag .rag-scene-tabs button[aria-pressed="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+#rag .format-line {
+  margin-top: 34px;
+  padding-top: 20px;
+}
+
+/* 6. 第 4 屏笔记与文件 & 第 5 屏知识图谱：放大主图尺寸，减少上下空白 */
+.workspace-clean-layout {
+  width: min(1620px, calc(100% - 96px));
+  display: grid;
+  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+  gap: 68px;
+  align-items: center;
+}
+
+.workspace-copy h2,
+.graph-copy h2,
+.reports-copy h2,
+.continuity-copy h2 {
+  font-size: clamp(38px, 2.8vw, 48px);
+  line-height: 1.28;
+}
+
+.workspace-copy .section-lead,
+.graph-copy .section-lead,
+.reports-copy .section-lead {
+  margin-top: 22px;
+  font-size: 17px;
+  line-height: 1.85;
+  color: var(--muted);
+}
+
+.workspace-copy .feature-notes,
+.graph-copy .feature-notes {
+  margin-top: 28px;
+}
+
+.graph-layout {
+  width: min(1600px, calc(100% - 96px));
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  gap: 68px;
+  align-items: center;
+}
+
+/* 7. 第 6 屏资料汇编：放大右侧网页预览画幅 */
+#reports > .wrap.reports-clean-layout {
+  width: min(1600px, calc(100% - 96px));
+  max-width: 1600px;
+  display: grid;
+  grid-template-columns: minmax(310px, 360px) minmax(0, 1fr);
+  gap: 66px;
+  align-items: center;
+}
+
+.reports-switcher {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid #cadfd4;
+}
+
+.reports-switcher .small-label {
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #276b54;
+}
+
+#reports .report-frame {
+  height: 570px;
+}
+
+/* 8. 第 7 屏数据安全与历史版本对比 */
+.continuity-layout {
+  width: min(1560px, calc(100% - 96px));
+  grid-template-columns: minmax(340px, 430px) minmax(0, 1fr);
+  gap: 76px;
+  align-items: center;
+}
+
+.continuity-visual {
+  max-width: 860px;
+  justify-self: end;
+}
+
+.clean-modal-frame {
+  padding: 20px;
+  background: #f7fcf9;
+  border: 1px solid #cadfd4;
+  border-radius: 10px;
+  box-shadow: 0 24px 48px -28px rgba(32, 52, 45, 0.26);
+}
+
+.clean-modal-frame img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+/* 9. 第 8 屏下载与开源：强化左侧完整包为主下载通道，弱化右侧轻量包外框 */
+.download-stage {
+  width: min(1360px, calc(100% - 112px));
+}
+
+.download-head {
+  margin-bottom: 36px;
+}
+
+.download-head .eyebrow {
+  margin-bottom: 16px;
+}
+
+.download-head h2 {
+  font-size: clamp(36px, 2.8vw, 48px);
+}
+
+.download-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.92fr);
+  gap: 32px;
+  align-items: stretch;
+}
+
+/* 左侧主下载卡：高对比白底、薄荷翠顶边与深景深投影 */
+.dl-primary-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 36px 40px;
+  background: #ffffff;
+  border: 1.5px solid #8fc4af;
+  border-top: 4px solid #138a67;
+  border-radius: 12px;
+  box-shadow: 0 26px 54px -28px rgba(19, 138, 103, 0.28), 0 4px 14px rgba(32, 52, 45, 0.05);
+}
+
+/* 右侧次级可选卡：退后一层的浅底细边无阴影样式 */
+.dl-secondary-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  padding: 34px 34px;
+  background: #f4faf6;
+  border: 1px solid #d3e5db;
+  border-radius: 12px;
+}
+
+.dl-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.dl-recommend-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #e1f3ea;
+  color: #0d694d;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.dl-optional-pill {
+  display: inline-block;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #e6f0eb;
+  color: #49645a;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.dl-spec {
+  font-size: 13.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-primary-card h3 {
+  font-size: 28px;
+  line-height: 1.3;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.dl-secondary-card h3 {
+  font-size: 23px;
+  line-height: 1.35;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+
+.dl-desc {
+  font-size: 15.5px;
+  line-height: 1.82;
+  color: var(--muted);
+}
+
+.dl-primary-points {
+  margin-top: 20px;
+  padding: 14px 18px;
+  border-radius: 9px;
+  background: #eff8f3;
+  border: 1px solid #cde4d8;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14.5px;
+  font-weight: 550;
+  color: #1f4d3d;
+}
+
+.lite-highlight-callout {
+  margin-top: 16px;
+  padding: 13px 16px;
+  border-radius: 9px;
+  background: #fdf7ef;
+  border: 1px solid #e3c8a4;
+  border-left: 3.5px solid #b97732;
+}
+
+.lite-highlight-callout strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+  color: #7d4914;
+  margin-bottom: 4px;
+}
+
+.lite-highlight-callout p {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #63421e;
+}
+
+.dl-primary-btn {
+  width: 100%;
+  min-height: 54px;
+  font-size: 16px;
+  border-radius: 8px;
+  background: #1c382f;
+  border-color: #1c382f;
+  box-shadow: 0 12px 24px -10px rgba(28, 56, 47, 0.38);
+}
+
+.dl-primary-btn:hover {
+  background: #138a67;
+  border-color: #138a67;
+}
+
+.button--secondary.dl-secondary-btn {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  border-color: #b4cfc1;
+}
+
+.button--secondary.dl-secondary-btn:hover {
+  background: #e8f4ed;
+  border-color: #8ab8a3;
+}
+
+.download-open-source {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid #cadfd4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+}
+
+.download-open-source p {
+  font-size: 14.5px;
+  color: var(--muted);
+}
+
+/* 10. 桌面端 (含 1920x1200) 单屏完整居中锁高：每页链接精准落位，内容绝不跨页露底 */
+@media (min-width: 1200px) and (min-height: 820px) {
+  .hero {
+    min-height: calc(100dvh - 80px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .hero-layout {
+    flex: 1;
+    min-height: 0;
+    padding-block: 24px;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 44px;
+    align-items: center;
+  }
+
+  .hero-baseline {
+    padding: 18px 0 22px;
+  }
+
+  .page-band {
+    min-height: calc(100dvh - 80px);
+    padding-block: 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  footer {
+    padding-block: 24px;
+  }
+
+  .faq-section {
+    min-height: calc(100dvh - 80px - 91px);
+    padding-block: 44px;
+    display: flex;
+    align-items: center;
+  }
+
+  .faq-section .faq-list summary {
+    padding: 18px 0;
+  }
+}
+
+/* 响应式回退 */
+@media (max-width: 1250px) {
+  .hero-layout {
+    display: grid;
+    grid-template-columns: minmax(340px, 44%) minmax(0, 1fr);
+    gap: 36px;
+    align-items: center;
+  }
+  .hero-copy {
+    width: auto;
+    max-width: none;
+  }
+  .hero-visual {
+    left: auto;
+    width: 100%;
+  }
+  #rag .evidence-layout,
+  .workspace-clean-layout,
+  .graph-layout,
+  #reports > .wrap.reports-clean-layout,
+  .continuity-layout,
+  .download-cards {
+    grid-template-columns: 1fr;
+    gap: 44px;
+  }
+  #rag .evidence-copy {
+    max-width: 640px;
+  }
+  .continuity-visual {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 900px) {
+  .hero-layout {
+    display: block;
+    min-height: 0;
+  }
+  .hero-copy {
+    width: 100%;
+    padding: 0;
+  }
+  .hero-visual {
+    position: relative;
+    left: auto;
+    top: auto;
+    transform: none;
+    width: 100%;
+    margin-top: 36px;
+  }
+}

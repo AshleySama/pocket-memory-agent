@@ -1,0 +1,50 @@
+/* Copyright 2026 AshleySama | SPDX-License-Identifier: Apache-2.0 */
+/* GitHub entrances follow the existing Nordic Mint theme. */
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  min-height: 42px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: linear-gradient(145deg, rgba(255,255,255,.85), var(--surface));
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 2px 4px rgba(32,52,45,.035);
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+  transition: border-color .25s, background-color .25s, box-shadow .3s, transform .3s var(--ease);
+}
+.github-mark { display: block; flex: 0 0 18px; width: 18px; height: 18px; }
+.github-arrow { flex: 0 0 14px; color: var(--muted); opacity: .7; transition: opacity .25s, transform .3s var(--ease); }
+.github-link:hover {
+  border-color: #a4c9b8;
+  background-color: var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 6px 14px rgba(32,52,45,.08);
+}
+.github-link:hover .github-arrow { opacity: 1; }
+html[data-motion="on"] .github-link:hover { transform: translateY(-2px); }
+html[data-motion="on"] .github-link:hover .github-arrow { transform: translate(1px,-1px); }
+.footer-copy { min-width: 0; }
+.footer-copy .footer-open-source { margin-top: 5px; font-size: 13px; }
+.footer-links { display: flex; align-items: center; gap: 24px; margin-left: auto; flex-shrink: 0; }
+.footer-github { background: transparent; border-color: transparent; box-shadow: none; }
+.footer-links > .text-link { font-size: 14px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 1100px) {
+  .header-inner { gap: 18px; }
+  .nav-github { padding-inline: 11px; gap: 7px; }
+  .footer-inner { gap: 24px; flex-wrap: wrap; }
+}
+@media (max-width: 580px) {
+  .header-inner { gap: 12px; }
+  .nav-github { width: 38px; min-height: 38px; padding: 9px; }
+  .nav-github .github-label, .nav-github .github-arrow { display: none; }
+  .footer-copy, .footer-links { flex-basis: 100%; }
+  .footer-links { justify-content: space-between; margin-left: 0; gap: 16px; }
+  .footer-github { padding-left: 0; }
+}

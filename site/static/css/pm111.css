@@ -43,7 +43,7 @@ footer {
 /* 3. 首屏：保留旧版向右出血构图与三行能力索引，移除 3D 视差层并按断点匹配 1:1 整数像素图片尺寸（外框含左右各 1px 描边 = +2px） */
 @media (min-width: 1251px) {
   .hero-visual {
-    left: 580px;
+    left: 510px;
     width: 1202px;
   }
 }
@@ -56,7 +56,7 @@ footer {
     padding-top: 90px;
   }
   .hero-visual {
-    left: 580px;
+    left: 564px;
     top: 88px;
     width: 1422px;
   }
@@ -67,7 +67,7 @@ footer {
     min-height: 940px;
   }
   .hero-visual {
-    left: 580px;
+    left: 564px;
     width: 1536px;
   }
 }
@@ -614,8 +614,8 @@ footer {
   }
 
   .hero-visual {
-    left: 43%;
-    width: min(1202px, calc((100dvh - 180px) * 1.68));
+    left: 456px;
+    width: min(1202px, calc((100dvh - 176px) * 1.68));
   }
 
   .hero-baseline {

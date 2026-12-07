@@ -11,8 +11,32 @@
     const progress = document.querySelector('.reading-progress > span');
     const topbar = document.querySelector('.topbar');
     const backToTop = document.querySelector('.back-to-top');
+    const heroVisual = document.querySelector('.hero-visual');
+    const heroImg = heroVisual?.querySelector('img');
     const seen = new Set();
     const animations = new Map();
+
+    // Snap the hero screenshot to exact device-pixel coordinates (pure 2D top/left,
+    // zero 3D transform layer) so 1:1 srcset pixels never suffer sub-pixel blur.
+    const snapHeroVisual = () => {
+      if (!heroVisual || !heroImg || animations.has(heroVisual)) return;
+      heroVisual.style.removeProperty('left');
+      heroVisual.style.removeProperty('top');
+      if (window.innerWidth <= 900) return;
+      const rect = heroImg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = window.devicePixelRatio || 1;
+      const dx = Math.round(rect.left * dpr) / dpr - rect.left;
+      const dy = Math.round(rect.top * dpr) / dpr - rect.top;
+      const cs = getComputedStyle(heroVisual);
+      if (Math.abs(dx) > 0.005) {
+        heroVisual.style.left = `${(parseFloat(cs.left) || 0) + dx}px`;
+      }
+      if (Math.abs(dy) > 0.005) {
+        const autoCentered = cs.bottom !== 'auto';
+        heroVisual.style.top = autoCentered ? `${dy * 2}px` : `${(parseFloat(cs.top) || 0) + dy}px`;
+      }
+    };
     const storageKey = 'pocket-memory-page-motion';
     const supported = typeof Element.prototype.animate === 'function' && 'IntersectionObserver' in window;
     let enabled = supported;
@@ -96,6 +120,7 @@
           if (animations.get(element) === animation) {
             animations.delete(element);
             animation.cancel();
+            if (element === heroVisual) snapHeroVisual();
           }
         }).catch(() => { /* Cancelling a replay or disabling motion is expected. */ });
       } catch (_) { failOpen(); }
@@ -175,8 +200,8 @@
         if (!enabled || window.innerWidth < 900) { element.style.removeProperty('transform'); return; }
         const rect = (element.parentElement || element).getBoundingClientRect();
         if (rect.bottom < -24 || rect.top > height + 24) return;
-        const offset = clamp((height / 2 - (rect.top + rect.height / 2)) / height * 20, -12, 12);
-        element.style.transform = `translate3d(0, ${offset.toFixed(2)}px, 0)`;
+        const offset = Math.round(clamp((height / 2 - (rect.top + rect.height / 2)) / height * 20, -12, 12));
+        element.style.transform = `translate3d(0, ${offset}px, 0)`;
       });
     };
 
@@ -199,8 +224,9 @@
       window.scrollTo({ top: 0, behavior: enabled ? 'smooth' : 'auto' });
     });
     window.addEventListener('scroll', requestFrame, { passive: true });
-    window.addEventListener('resize', requestFrame, { passive: true });
-    window.addEventListener('load', requestFrame, { once: true });
+    window.addEventListener('resize', () => { snapHeroVisual(); requestFrame(); }, { passive: true });
+    window.addEventListener('load', () => { snapHeroVisual(); requestFrame(); }, { once: true });
+    heroImg?.addEventListener('load', snapHeroVisual);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
@@ -227,7 +253,7 @@
 
     syncControls();
     if (enabled) startMotion();
-    else showEverything();
+    else { showEverything(); snapHeroVisual(); }
     requestFrame();
 
     // Original-image links remain ordinary links if native dialog is unavailable.

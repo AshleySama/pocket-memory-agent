@@ -8,13 +8,13 @@
   <meta name="theme-color" content="#f7fcf9">
   <title>Pocket Memory · 随手记 — 你的本地资料工作台</title>
   <link rel="icon" type="image/png" href="static/img/pm-mascot-96.png">
-  <link rel="stylesheet" href="static/css/editorial.css?v=20261207-nm4">
-  <link rel="stylesheet" href="static/css/editorial-depth.css?v=20261207-nm4">
-  <link rel="stylesheet" href="static/css/github-links.css?v=20261207-nm4">
-  <link rel="stylesheet" href="static/css/pm111.css?v=20261207-nm4">
-  <script src="static/js/site.js?v=20261207-nm4" defer></script>
-  <script src="static/js/proof-gallery.js?v=20261207-nm4" defer></script>
-  <script src="static/js/editorial.js?v=20261207-nm4" defer></script>
+  <link rel="stylesheet" href="static/css/editorial.css?v=20261207-p25">
+  <link rel="stylesheet" href="static/css/editorial-depth.css?v=20261207-p25">
+  <link rel="stylesheet" href="static/css/github-links.css?v=20261207-p25">
+  <link rel="stylesheet" href="static/css/pm111.css?v=20261207-p25">
+  <script src="static/js/site.js?v=20261207-p25" defer></script>
+  <script src="static/js/proof-gallery.js?v=20261207-p25" defer></script>
+  <script src="static/js/editorial.js?v=20261207-p25" defer></script>
 </head>
 <body>
 
@@ -24,8 +24,8 @@
 <header class="topbar">
   <div class="header-inner">
     <a class="brand" href="#top" aria-label="Pocket Memory 首页">
-      <img src="static/img/pm-mascot-96.png" width="34" height="34" alt="">
-      <span>Pocket Memory · 随手记</span>
+      <img src="static/img/pocket-memory-logo.png" width="36" height="40" alt="">
+      <span>Pocket Memory</span>
     </a>
     <nav class="nav" aria-label="页面导航">
       <a href="#demo">演示</a>
@@ -48,49 +48,51 @@
 </header>
 
 <main id="main">
-  <!-- 1. 首屏 · 北欧薄荷浅绿（恢复最开始的原版工作台截图 workbench-20261116.png） -->
+  <!-- 1. 首屏 · 完整恢复旧版向右破界构图 + 左下三行能力速览 -->
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap hero-layout">
       <div class="hero-copy">
         <p class="eyebrow" data-reveal="up">Pocket Memory · 本地资料工作台</p>
         <h1 id="hero-title" data-reveal="title" data-delay="90">把零散资料，<br>变成自己的知识库。</h1>
         <p class="hero-intro" data-reveal="up" data-delay="150">写下想法，放进文档，把有关的笔记连起来。<br>需要时提问、核对出处，或整理一份文稿。</p>
-        <div class="actions" data-reveal="up" data-delay="210">
+        <div class="actions" data-reveal="up" data-delay="220">
           <a class="button" href="#download">下载 Pocket Memory</a>
           <a class="text-link" href="#demo">观看演示</a>
         </div>
-        <p class="hero-package" data-reveal="up" data-delay="240">
-          <strong>完整离线包</strong>
-          <span>内置本地模型 · 解压即可启动</span>
-        </p>
+        <p class="hero-package" data-reveal="up"><strong>完整离线包</strong><span>内置本地 4B 模型 · 解压即可启动</span></p>
+        <nav class="hero-capabilities" aria-label="产品能力速览" data-reveal="up" data-delay="240">
+          <div><span>记录与整理</span><p><a href="#workspace">多页签笔记</a><a href="#workspace">文件与 OCR</a><a href="#graph">双链与图谱</a></p></div>
+          <div><span>查找与使用</span><p><a href="#rag">问答与出处</a><a href="#reports">资料汇编</a></p></div>
+          <div><span>长期掌握</span><p><a href="#data-safety">本地保存与备份</a><a href="#data-safety">应用内自动更新</a></p></div>
+        </nav>
       </div>
 
-      <div class="hero-visual" data-reveal="media" data-delay="120">
-        <div data-drift>
-          <a
-            class="image-link hero-screen"
-            data-lightbox
-            href="static/img/workbench-20261116.png"
-            data-caption="Pocket Memory 笔记工作台"
-            aria-label="放大查看笔记工作台"
+      <div class="hero-visual" data-reveal="up" data-delay="100">
+        <a
+          class="image-link hero-screen"
+          data-lightbox
+          href="static/img/workbench-20261116.png"
+          data-caption="Pocket Memory 笔记工作台"
+          aria-label="放大查看笔记工作台"
+        >
+          <img
+            src="static/img/workbench-20261116-1420w.png"
+            srcset="static/img/workbench-20261116-1200w.png 1200w, static/img/workbench-20261116-1420w.png 1420w, static/img/workbench-20261116-1534w.png 1534w, static/img/workbench-20261116-1775w.png 1775w, static/img/workbench-20261116.png 1918w"
+            sizes="(min-width: 2200px) 1534px, (min-width: 1800px) 1420px, (min-width: 1251px) 1200px, (min-width: 901px) 1000px, calc(100vw - 40px)"
+            alt="Pocket Memory：分类、笔记列表和多页签编辑工作台"
+            width="1420"
+            height="845"
+            fetchpriority="high"
+            decoding="async"
           >
-            <img
-              src="static/img/workbench-20261116.png"
-              alt="Pocket Memory：分类、笔记列表和多页签编辑工作台"
-              width="1918"
-              height="1142"
-              fetchpriority="high"
-              decoding="async"
-            >
-            <span class="image-label">探索工作台 · 查看完整界面</span>
-          </a>
-        </div>
+          <span class="image-label">探索工作台 · 查看完整界面</span>
+        </a>
       </div>
     </div>
 
     <div class="hero-baseline wrap">
-      <p><strong>笔记、附件和 AI 处理默认留在本机，</strong>无需配置 API 密钥。敏感资料留在自己手中。</p>
-      <a class="text-link" href="#demo">观看实机演示</a>
+      <p><strong>笔记、附件和 AI 处理留在本机，</strong>无需配置 API 密钥。敏感资料留在自己手中，数据更安全。</p>
+      <a class="text-link" href="#demo">看看它能做什么</a>
     </div>
   </section>
 
@@ -166,15 +168,15 @@
     </div>
   </section>
 
-  <!-- 3. 智能问答与出处 · 北欧薄荷浅绿（标签顺序：新旧制度甄别 / PDF 规章条款 / Excel 跨表核对 / 读书与会议笔记） -->
+  <!-- 3. 智能问答与出处 · 北欧薄荷浅绿（第 4 个标签替换为旧版项目复盘问答截图 rag-supplied-20261118.png） -->
   <section class="evidence-section section page-band" id="rag" aria-labelledby="rag-title">
     <div class="wrap evidence-layout" data-gallery>
-      <div class="source-figure" data-reveal="media">
+      <div class="source-figure" data-reveal="up">
         <div class="rag-scene-tabs" aria-label="切换问答核对示例">
           <button type="button" data-view="rag-scene-date" aria-controls="rag-scene-date" aria-pressed="true">新旧制度甄别</button>
           <button type="button" data-view="rag-scene-pdf" aria-controls="rag-scene-pdf" aria-pressed="false">PDF 规章条款</button>
           <button type="button" data-view="rag-scene-sheet" aria-controls="rag-scene-sheet" aria-pressed="false">Excel 跨表核对</button>
-          <button type="button" data-view="rag-scene-note" aria-controls="rag-scene-note" aria-pressed="false">读书与会议笔记</button>
+          <button type="button" data-view="rag-scene-note" aria-controls="rag-scene-note" aria-pressed="false">项目复盘笔记</button>
         </div>
 
         <figure id="rag-scene-date" data-panel>
@@ -186,13 +188,15 @@
             aria-label="放大查看新旧文档生效条款核对"
           >
             <img
-              src="static/img/pm111-rag-effective-date.png"
+              src="static/img/rag-focus-date-1436w.png"
+              srcset="static/img/rag-focus-date-1436w.png 1436w, static/img/rag-focus-date-1632w.png 1632w"
+              sizes="(min-width: 1251px) 1436px, calc(100vw - 80px)"
               alt="识别文档内历史试行稿已废止说明，定位现行生效规定"
-              width="1920"
-              height="1080"
+              width="1436"
+              height="841"
               decoding="async"
             >
-            <span class="image-label image-label--left">点击放大完整界面</span>
+            <span class="image-label image-label--left">点击查看完整三栏界面</span>
           </a>
           <figcaption>识别正文中的废止说明，跳过旧试行稿并回溯现行有效条款。</figcaption>
         </figure>
@@ -206,13 +210,15 @@
             aria-label="放大查看 PDF 制度问答与页码回溯"
           >
             <img
-              src="static/img/pm111-rag-pdf-policy.png"
+              src="static/img/rag-focus-pdf-1436w.png"
+              srcset="static/img/rag-focus-pdf-1436w.png 1436w, static/img/rag-focus-pdf-1632w.png 1632w"
+              sizes="(min-width: 1251px) 1436px, calc(100vw - 80px)"
               alt="PDF 文档问答界面，定位至第 2 页对应条款并高亮"
-              width="1920"
-              height="1080"
+              width="1436"
+              height="671"
               decoding="async"
             >
-            <span class="image-label image-label--left">点击放大完整界面</span>
+            <span class="image-label image-label--left">点击查看完整三栏界面</span>
           </a>
           <figcaption>导入的 PDF 保留页码切片，沿着引用直接回到对应页核实条款。</figcaption>
         </figure>
@@ -226,13 +232,15 @@
             aria-label="放大查看 Excel 跨工作表核对界面"
           >
             <img
-              src="static/img/pm111-rag-multisheet.png"
+              src="static/img/rag-focus-sheet-1436w.png"
+              srcset="static/img/rag-focus-sheet-1436w.png 1436w, static/img/rag-focus-sheet-1632w.png 1632w"
+              sizes="(min-width: 1251px) 1436px, calc(100vw - 80px)"
               alt="Excel 工作簿跨表核对，右侧分别附两张工作表的引用来源"
-              width="1920"
-              height="1080"
+              width="1436"
+              height="848"
               decoding="async"
             >
-            <span class="image-label image-label--left">点击放大完整界面</span>
+            <span class="image-label image-label--left">点击查看完整三栏界面</span>
           </a>
           <figcaption>同时关联工作簿内多张工作表切片，每处依据各自保留角标供核实。</figcaption>
         </figure>
@@ -241,20 +249,22 @@
           <a
             class="image-link supplied-screen"
             data-lightbox
-            href="static/img/pm111-rag-note-habits.png"
-            data-caption="同屏核对：右侧列出回答与引用编号，左侧只读笔记同步高亮三段依据"
-            aria-label="放大查看笔记问答与原文高亮"
+            href="static/img/rag-supplied-20261118.png"
+            data-caption="同屏核对：左侧原文高亮，右侧回答与来源"
+            aria-label="放大查看原文与智能问答"
           >
             <img
-              src="static/img/pm111-rag-note-habits.png"
-              alt="参考笔记左侧高亮三处原句，右侧显示智能回答与引用角标"
-              width="1920"
-              height="1080"
+              src="static/img/rag-focus-note-1436w.png"
+              srcset="static/img/rag-focus-note-1436w.png 1436w, static/img/rag-focus-note-1484w.png 1484w"
+              sizes="(min-width: 1251px) 1436px, calc(100vw - 80px)"
+              alt="参考笔记《项目复盘》，三段支持回答的原文被高亮"
+              width="1436"
+              height="826"
               decoding="async"
             >
-            <span class="image-label image-label--left">点击放大完整界面</span>
+            <span class="image-label image-label--left">点击查看完整三栏界面</span>
           </a>
-          <figcaption>点击回答中的引用角标，左侧同步点亮支持结论的笔记原句。</figcaption>
+          <figcaption>原文高亮 / 参考笔记《项目复盘》，三段支持回答的原文同步点亮。</figcaption>
         </figure>
       </div>
 
@@ -305,25 +315,27 @@
         </dl>
       </div>
 
-      <figure class="raised-screen" data-reveal="media">
+      <figure class="raised-screen" data-reveal="up">
         <a
           class="image-link supplied-screen"
           data-lightbox
-          href="static/img/pm111-pdf-ocr.png"
-          data-caption="左侧查看 PDF 分页切片与原件操作，右侧在笔记页签中粘贴图片完成本地 OCR 识字"
-          aria-label="放大查看文档分页切片与笔记离线 OCR 界面"
+          href="static/img/workspace-tabs-supplied-20261118.png"
+          data-caption="笔记、资料列表与多页签编辑"
+          aria-label="放大查看：笔记、资料列表与多页签编辑"
         >
           <img
-            src="static/img/pm111-pdf-ocr.png"
-            alt="左侧展示 PDF 分页切片预览，右侧展示笔记内粘贴白板图片并完成离线 OCR 识别"
-            width="1920"
-            height="1080"
+            src="static/img/workspace-focus-1436w.png"
+            srcset="static/img/workspace-focus-1436w.png 1436w, static/img/workspace-focus-1526w.png 1526w"
+            sizes="(min-width: 1251px) 1436px, calc(100vw - 80px)"
+            alt="笔记、资料列表与多页签富文本表格编辑界面"
+            width="1436"
+            height="888"
             loading="lazy"
             decoding="async"
           >
-          <span class="image-label image-label--left">查看完整界面</span>
+          <span class="image-label image-label--left">点击查看完整三栏界面</span>
         </a>
-        <figcaption>导入文档保留原件与页码切片，粘贴的图片在本地自动识别文字。</figcaption>
+        <figcaption>左侧浏览笔记与文档列表，右侧分多页签编辑富文本、表格与双链（点击可查看完整三栏界面）。</figcaption>
       </figure>
     </div>
   </section>
@@ -331,7 +343,7 @@
   <!-- 5. 知识图谱 · 北欧薄荷浅绿 -->
   <section class="graph-section section page-band" id="graph" aria-labelledby="graph-title">
     <div class="wrap graph-layout">
-      <figure class="graph-figure" data-reveal="media">
+      <figure class="graph-figure" data-reveal="up">
         <a
           class="image-link supplied-screen"
           data-lightbox
@@ -340,10 +352,12 @@
           aria-label="放大查看知识图谱界面"
         >
           <img
-            src="static/img/pm111-knowledge-graph-crisp.png"
+            src="static/img/pm111-knowledge-graph-1150w.png"
+            srcset="static/img/pm111-knowledge-graph-1150w.png 1150w, static/img/pm111-knowledge-graph-crisp.png 1528w"
+            sizes="(min-width: 1251px) 1150px, calc(100vw - 80px)"
             alt="知识图谱界面，按分类颜色展示笔记节点与双链关系"
-            width="1528"
-            height="960"
+            width="1150"
+            height="723"
             loading="lazy"
             decoding="async"
           >
@@ -399,7 +413,7 @@
             <span>导出网页预览 · Agent 的实际功能及现有成果</span>
             <a class="text-link" href="static/samples/agent-capabilities-20261118.html" target="_blank" rel="noopener noreferrer">新窗口打开完整文稿</a>
           </div>
-          <iframe class="report-frame" src="static/samples/agent-capabilities-20261118.html" title="Agent 的实际功能及现有成果文稿示例" loading="lazy" sandbox="allow-scripts"></iframe>
+          <iframe class="report-frame" src="static/samples/agent-capabilities-20261118.html" title="Agent 的实际功能及现有成果文稿示例" sandbox="allow-scripts"></iframe>
           <p class="caption">导出的单文件 HTML 可直接在浏览器打开阅读，点击文内引用编号可核对依据。</p>
         </article>
 
@@ -428,7 +442,7 @@
         </div>
       </div>
 
-      <figure class="continuity-visual" data-reveal="media">
+      <figure class="continuity-visual" data-reveal="up">
         <a
           class="image-link clean-modal-frame"
           data-lightbox
@@ -437,10 +451,12 @@
           aria-label="放大查看历史版本差异对比界面"
         >
           <img
-            src="static/img/pm111-version-diff-crisp.png"
+            src="static/img/pm111-version-diff-916w.png"
+            srcset="static/img/pm111-version-diff-916w.png 916w, static/img/pm111-version-diff-crisp.png 1040w"
+            sizes="(min-width: 1251px) 916px, calc(100vw - 80px)"
             alt="历史版本弹窗，展示两个版本之间的逐行红绿增删对比"
-            width="1040"
-            height="732"
+            width="916"
+            height="645"
             loading="lazy"
             decoding="async"
           >
@@ -511,7 +527,7 @@
           <svg class="github-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5C5.65.5.5 5.66.5 12.03c0 5.1 3.3 9.42 7.88 10.95.58.1.79-.25.79-.56v-2.02c-3.2.7-3.88-1.38-3.88-1.38-.52-1.34-1.28-1.7-1.28-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.72 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.19a11.02 11.02 0 0 1 5.8 0c2.2-1.5 3.17-1.19 3.17-1.19.63 1.59.23 2.77.11 3.06.74.81 1.19 1.85 1.19 3.11 0 4.45-2.7 5.43-5.27 5.71.41.36.78 1.07.78 2.16v3.2c0 .31.21.67.8.56A11.54 11.54 0 0 0 23.5 12.03C23.5 5.66 18.35.5 12 .5Z"/>
           </svg>
-          <span class="github-label">GitHub 开源 · AshleySama/pocket-memory-agent</span>
+          <span class="github-label">GitHub 开源</span>
           <span class="github-arrow" aria-hidden="true">↗</span>
         </a>
         <p>项目已在 GitHub 以 Apache-2.0 协议开源。对技术感兴趣的同学，可以基于源码替换模型、扩展功能或参与共建。</p>

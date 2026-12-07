@@ -11,6 +11,7 @@
     const progress = document.querySelector('.reading-progress > span');
     const topbar = document.querySelector('.topbar');
     const backToTop = document.querySelector('.back-to-top');
+    const footerEl = document.querySelector('footer');
     const heroVisual = document.querySelector('.hero-visual');
     const heroImg = heroVisual?.querySelector('img');
     const seen = new Set();
@@ -171,7 +172,8 @@
       if (progress) progress.style.transform = `scaleX(${scrollRange ? clamp(scrollTop / scrollRange, 0, 1) : 0})`;
       topbar?.classList.toggle('is-scrolled', scrollTop > 16);
       if (backToTop) {
-        const visible = scrollTop > height * .7;
+        const footerShown = footerEl ? footerEl.getBoundingClientRect().top < height - 12 : false;
+        const visible = scrollTop > height * .7 && !footerShown;
         backToTop.classList.toggle('is-visible', visible);
         backToTop.setAttribute('aria-hidden', String(!visible));
         backToTop.tabIndex = visible ? 0 : -1;

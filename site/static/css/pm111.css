@@ -485,8 +485,8 @@ footer {
   color: var(--muted);
 }
 
-/* 10. 桌面端 (含 1920x1200) 首屏与内容分区单屏居中锁高：每页链接精准落位，内容绝不跨页露底 */
-@media (min-width: 1200px) and (min-height: 820px) {
+/* 10. 桌面端与笔记本 (含 1920x1200 @ 100% 及 125% Windows 缩放笔记本视口) 首屏与内容分区单屏自适应 */
+@media (min-width: 1150px) and (min-height: 680px) {
   .hero {
     min-height: calc(100dvh - 80px);
     display: flex;
@@ -496,14 +496,14 @@ footer {
 
   .hero-layout {
     flex: 1 1 auto;
-    min-height: 880px;
+    min-height: 0;
     display: flex;
     align-items: center;
   }
 
   .hero-copy {
     padding-top: 0;
-    padding-block: 36px;
+    padding-block: 28px;
   }
 
   .hero-visual {
@@ -515,10 +515,30 @@ footer {
 
   .page-band {
     min-height: calc(100dvh - 80px);
-    padding-block: 26px;
+    padding-block: 24px;
     display: flex;
     flex-direction: column;
     justify-content: center;
+  }
+
+  #rag .source-figure figure a.image-link {
+    max-width: min(100%, calc((100dvh - 266px) * 1.69));
+  }
+
+  #workspace .raised-screen a.image-link {
+    max-width: min(100%, calc((100dvh - 160px) * 1.617));
+  }
+
+  #graph .graph-figure a.image-link {
+    max-width: min(100%, calc((100dvh - 160px) * 1.591));
+  }
+
+  #reports .report-frame {
+    height: min(515px, calc(100dvh - 266px));
+  }
+
+  .clean-modal-frame img {
+    max-height: min(645px, calc(100dvh - 206px));
   }
 
   footer {
@@ -527,13 +547,105 @@ footer {
 
   .faq-section {
     min-height: calc(100dvh - 80px - 91px);
-    padding-block: 44px;
+    padding-block: 40px;
     display: flex;
     align-items: center;
   }
 
   .faq-section .faq-list summary {
     padding: 18px 0;
+  }
+}
+
+/* 1920x1200 / 1920x1080 笔记本开启 125%~150% 系统缩放时（浏览器实际可视高约 700~960px）：
+   收紧首屏顶部留白与垂直间距，确保首屏右侧大图与底部安全说明栏一屏完整呈现 */
+@media (min-width: 1150px) and (min-height: 680px) and (max-height: 980px) {
+  .hero-copy {
+    padding-top: 4px;
+    padding-bottom: 18px;
+    width: min(580px, 45%);
+  }
+
+  .hero-copy .eyebrow {
+    margin-bottom: 14px;
+    font-size: 14.5px;
+  }
+
+  .hero-copy h1 {
+    font-size: clamp(38px, 3.05vw, 50px);
+    line-height: 1.24;
+  }
+
+  .hero-intro {
+    margin-top: 16px;
+    font-size: 17.5px;
+    line-height: 1.72;
+  }
+
+  .hero .actions {
+    margin-top: 20px;
+    gap: 26px;
+  }
+
+  .hero .button {
+    min-height: 46px;
+    padding: 10px 22px;
+  }
+
+  .hero-package {
+    margin-top: 14px;
+    font-size: 15px;
+  }
+
+  .hero-package strong {
+    font-size: 16.5px;
+  }
+
+  .hero-capabilities {
+    margin-top: 18px;
+  }
+
+  .hero-capabilities > div {
+    padding: 7px 0;
+  }
+
+  .hero-capabilities a {
+    font-size: 15.5px;
+  }
+
+  .hero-visual {
+    left: 43%;
+    width: min(1202px, calc((100dvh - 180px) * 1.68));
+  }
+
+  .hero-baseline {
+    padding: 12px 0 14px;
+  }
+
+  .hero-baseline p {
+    font-size: 15.5px;
+    line-height: 1.65;
+  }
+
+  .hero-baseline a {
+    font-size: 14.5px;
+  }
+
+  .page-band {
+    padding-block: 18px;
+  }
+
+  footer {
+    padding-block: 18px;
+  }
+
+  .faq-section {
+    min-height: calc(100dvh - 80px - 79px);
+    padding-block: 22px;
+  }
+
+  .faq-section .faq-list summary {
+    padding: 13px 0;
   }
 }
 

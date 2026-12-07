@@ -10,7 +10,7 @@ Pocket Memory 是一款 Windows 本地个人知识库工具。你可以把笔记
 
 [![点击观看 Pocket Memory 桌面端实机演示](site/static/img/readme-demo-preview.jpg)](https://download-files-1312623621.cos.ap-beijing.myqcloud.com/pocket-memory-demo.mp4)
 
-点击上方画面直接播放[实机演示视频 (MP4)](https://download-files-1312623621.cos.ap-beijing.myqcloud.com/pocket-memory-demo.mp4)，也可前往[产品宣传页](https://ashleysama.github.io/pocket-memory-agent/#demo)在线倍速观看，连贯展示免安装启动、资料溯源提问、离线截图 OCR、知识图谱与资料汇编导出。
+点击上图播放[演示视频（MP4）](https://download-files-1312623621.cos.ap-beijing.myqcloud.com/pocket-memory-demo.mp4)，也可在[产品介绍页](https://ashleysama.github.io/pocket-memory-agent/#demo)内倍速观看。内容涵盖解压启动、基于资料提问并核对出处、图片文字识别、知识图谱和导出 HTML 文稿。
 
 ## 功能
 

@@ -521,16 +521,27 @@ footer {
     justify-content: center;
   }
 
-  #rag .source-figure figure a.image-link {
-    max-width: min(100%, calc((100dvh - 266px) * 1.69));
+  #rag .evidence-layout {
+    grid-template-columns: minmax(0, min(1438px, calc((100dvh - 234px) * 1.6934))) 316px;
+    gap: 46px;
+    justify-content: center;
   }
 
-  #workspace .raised-screen a.image-link {
-    max-width: min(100%, calc((100dvh - 160px) * 1.617));
+  #rag .format-line {
+    max-width: min(1800px, calc((100dvh - 234px) * 1.6934 + 362px));
+    margin-inline: auto;
   }
 
-  #graph .graph-figure a.image-link {
-    max-width: min(100%, calc((100dvh - 160px) * 1.591));
+  .workspace-clean-layout {
+    grid-template-columns: 316px minmax(0, min(1438px, calc((100dvh - 156px) * 1.617)));
+    gap: 46px;
+    justify-content: center;
+  }
+
+  .graph-layout {
+    grid-template-columns: minmax(0, min(1152px, calc((100dvh - 156px) * 1.591))) 380px;
+    gap: 60px;
+    justify-content: center;
   }
 
   #reports .report-frame {
@@ -632,7 +643,27 @@ footer {
   }
 
   .page-band {
-    padding-block: 18px;
+    padding-block: 14px;
+  }
+
+  #rag .rag-scene-tabs {
+    margin-bottom: 8px;
+  }
+
+  #rag figure figcaption {
+    margin-top: 7px;
+  }
+
+  #rag .format-line {
+    margin-top: 12px;
+    padding-top: 10px;
+    max-width: min(1800px, calc((100dvh - 246px) * 1.6934 + 358px));
+  }
+
+  #rag .evidence-layout {
+    grid-template-columns: minmax(0, min(1438px, calc((100dvh - 246px) * 1.6934))) 316px;
+    gap: 42px;
+    justify-content: center;
   }
 
   footer {
